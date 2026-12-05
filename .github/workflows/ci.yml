@@ -169,7 +169,9 @@ jobs:
   # this job was written); that release is too old to build with, so the job
   # pulls a current Guix first, from substitutes on either build farm.
   package-guix:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04, not ubuntu-latest: the 26.04 image the label moved to
+    # ships no `guix` package (`E: Unable to locate package guix`).
+    runs-on: ubuntu-24.04
     needs: dist
     timeout-minutes: 150
     steps:

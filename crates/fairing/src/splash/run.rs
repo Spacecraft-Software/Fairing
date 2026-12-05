@@ -25,8 +25,8 @@ use fairing_askpass::agent::{Activity, Agent};
 use fairing_askpass::input::Keyboards;
 use fairing_askpass::watch::monotonic_us;
 use fairing_render::{
-    Cadence, Choice, Compositor, EchoText, Field, NoBackend, Opened, Palette, Presenter,
-    PresenterConfig, PromptView, RenderErrorKind, Scene, Size, TextConsole, open,
+    BackendKind, Cadence, Choice, Compositor, EchoText, Field, Frame, NoBackend, Opened, Palette,
+    Presenter, PresenterConfig, PromptView, RenderErrorKind, Scene, Size, TextConsole, open,
 };
 use fairing_theme::{CompiledTheme, Role, Selection, ShutdownAction};
 use serde::Serialize;
@@ -43,6 +43,7 @@ use crate::splash::state::{
     DURATIONS_FILE, Durations, HANDOFF_FILE, HANDOFF_MARKER, Handoff, read_durations, read_handoff,
     write_durations, write_handoff,
 };
+use crate::splash::switch_root::{Held, HoldPaths, is_mount_point};
 
 /// How long stage 2 waits for D-Bus before driving the bar from the cache
 /// (FRN-SRS-016).
@@ -150,6 +151,9 @@ pub struct Plan {
     /// The greeter's console, readied with the theme's canvas at the greetd
     /// handoff (FRN-SRS-106); `None` leaves it alone.
     pub handoff_console: Option<PathBuf>,
+    /// The console the kernel brings back at switch-root, readied with the
+    /// theme's canvas and the last frame (FRN-SRS-110); `None` leaves it alone.
+    pub switch_root: Option<HoldPaths>,
 }
 
 /// Why the loop ended.
@@ -605,6 +609,16 @@ fn finish(
     {
         ready_greeter_console(plan, env, console);
     }
+    // At switch-root the console the kernel brings back takes the canvas and
+    // the last frame, so the logo stays up until stage 2 draws (FRN-SRS-110).
+    if let Some(paths) = &plan.switch_root
+        && let Output::Pixels(presenter) = &output
+        && holds_at_switch_root(outcome.reason, presenter.backend(), || {
+            is_mount_point(&paths.sysroot)
+        })
+    {
+        hold_console(plan, env, paths, presenter.frame());
+    }
     // Release the output first: greetd is waiting for it (FRN-SRS-033).
     let closed = output.close();
     // Then the overlay's journalctl, whose reaping has no bound of its own.
@@ -662,6 +676,47 @@ fn ready_greeter_console(plan: &Plan, env: &Environment<'_>, console: &std::path
                 "cannot ready {} for the greeter: {error}",
                 console.display()
             ),
+            env.invocation,
+        ));
+    }
+}
+
+/// Whether the initrd splash leaves its frame on the console as it stops: only
+/// at switch-root, only from DRM, whose driver puts its console back on the
+/// screen, and only once the real root is mounted, so a splash stopped for
+/// emergency mode leaves the shell a plain console. `sysroot_mounted` is asked
+/// last, and only then.
+///
+/// Implements: FRN-SRS-110
+fn holds_at_switch_root(
+    reason: Reason,
+    backend: BackendKind,
+    sysroot_mounted: impl FnOnce() -> bool,
+) -> bool {
+    reason == Reason::SwitchRoot && backend == BackendKind::Drm && sysroot_mounted()
+}
+
+/// Readies the console the kernel brings back at switch-root; each step that
+/// fails is a `SWITCH_ROOT_CONSOLE` warning, never a failed stop.
+///
+/// Implements: FRN-SRS-110
+fn hold_console(plan: &Plan, env: &Environment<'_>, paths: &HoldPaths, frame: &Frame) {
+    let palette = Palette::from_selection(plan.selection);
+    let Held { console, frame } = crate::splash::switch_root::hold(
+        paths,
+        frame,
+        palette.color(Role::Background),
+        palette.color(Role::Foreground),
+    );
+    let failures = [
+        console.map(|error| format!("cannot ready {}: {error}", paths.console.display())),
+        frame.map(|error| format!("cannot leave the frame on the console: {error}")),
+    ];
+    for message in failures.into_iter().flatten() {
+        (env.emit)(Diagnostic::new(
+            Severity::Warn,
+            "SWITCH_ROOT_CONSOLE",
+            message,
             env.invocation,
         ));
     }
@@ -1469,6 +1524,7 @@ mod tests {
                 reduced_motion: false,
                 overlay: None,
                 handoff_console: None,
+                switch_root: None,
             }
         }
 
@@ -1784,6 +1840,108 @@ mod tests {
                 palette.color(Role::Foreground)
             )
         );
+    }
+
+    #[test]
+    fn only_drm_at_switch_root_with_the_root_mounted_holds_the_frame() {
+        // Verifies: FRN-SRS-110
+        assert!(holds_at_switch_root(
+            Reason::SwitchRoot,
+            BackendKind::Drm,
+            || true
+        ));
+        assert!(!holds_at_switch_root(
+            Reason::SwitchRoot,
+            BackendKind::Drm,
+            || false
+        ));
+        assert!(!holds_at_switch_root(
+            Reason::SwitchRoot,
+            BackendKind::Fbdev,
+            || true
+        ));
+        assert!(!holds_at_switch_root(
+            Reason::SwitchRoot,
+            BackendKind::Memory,
+            || true
+        ));
+        for reason in [
+            Reason::Handoff,
+            Reason::Stopped,
+            Reason::Shutdown,
+            Reason::AgentFailed,
+        ] {
+            assert!(
+                !holds_at_switch_root(reason, BackendKind::Drm, || true),
+                "{reason:?}"
+            );
+        }
+        // The mount is looked at only once everything else holds.
+        let asked = Cell::new(false);
+        let _ = holds_at_switch_root(Reason::Stopped, BackendKind::Drm, || {
+            asked.set(true);
+            true
+        });
+        assert!(!asked.get());
+    }
+
+    #[test]
+    fn a_switch_root_console_that_cannot_be_readied_is_a_warning_per_step() {
+        // Verifies: FRN-SRS-110
+        let harness = Harness::new();
+        let plan = harness.plan(Stage::Initrd, None);
+        let paths = HoldPaths {
+            console: harness.dir.path().join("missing-tty"),
+            fb_sysfs: harness.dir.path().join("missing-sysfs"),
+            fb_device: harness.dir.path().join("missing-fb0"),
+            sysroot: harness.dir.path().join("sysroot"),
+        };
+        let frame = Frame::new(
+            Size::new(2, 1).unwrap_or_else(|e| panic!("{e}")),
+            fairing_render::PixelFormat::Xrgb8888,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        harness.with_env(Instant::now(), |env| {
+            hold_console(&plan, env, &paths, &frame);
+        });
+        assert_eq!(
+            harness.codes(),
+            ["SWITCH_ROOT_CONSOLE", "SWITCH_ROOT_CONSOLE"]
+        );
+
+        // A console that takes the sequence costs nothing; it gets the theme's colours.
+        std::fs::write(&paths.console, b"").unwrap_or_else(|e| panic!("{e}"));
+        harness.with_env(Instant::now(), |env| {
+            hold_console(&plan, env, &paths, &frame);
+        });
+        assert_eq!(harness.codes().len(), 3, "only the framebuffer failed");
+        let palette = Palette::from_selection(plan.selection);
+        assert_eq!(
+            std::fs::read_to_string(&paths.console).unwrap_or_default(),
+            crate::splash::greeter::sequence(
+                palette.color(Role::Background),
+                palette.color(Role::Foreground)
+            )
+        );
+    }
+
+    #[test]
+    fn a_memory_run_stopped_at_switch_root_touches_no_console() {
+        // Verifies: FRN-SRS-110
+        let harness = Harness::new();
+        let console = harness.dir.path().join("tty0");
+        std::fs::write(&console, b"").unwrap_or_else(|e| panic!("{e}"));
+        let mut plan = harness.plan(Stage::Initrd, None);
+        plan.switch_root = Some(HoldPaths {
+            console: console.clone(),
+            fb_sysfs: harness.dir.path().join("sysfs"),
+            fb_device: harness.dir.path().join("fb0"),
+            sysroot: PathBuf::from("/proc"),
+        });
+        let outcome = harness.run(&plan, true, Vec::new(), memory);
+        assert_eq!(outcome.reason, Reason::SwitchRoot);
+        assert_eq!(std::fs::read_to_string(&console).unwrap_or_default(), "");
+        assert!(!harness.codes().contains(&"SWITCH_ROOT_CONSOLE"));
     }
 
     #[test]

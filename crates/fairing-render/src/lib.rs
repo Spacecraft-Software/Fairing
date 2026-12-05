@@ -43,7 +43,9 @@ mod text;
 #[doc(inline)]
 pub use backend::drm::DrmBackend;
 #[doc(inline)]
-pub use backend::fbdev::{FbInfo, FbdevBackend};
+pub use backend::fbdev::{
+    DEFAULT_DEVICE as FBDEV_DEVICE, DEFAULT_SYSFS as FBDEV_SYSFS, FbInfo, FbdevBackend, leave_frame,
+};
 #[doc(inline)]
 pub use backend::text::{TEXT_INTERVAL, TextConsole, plain};
 #[doc(inline)]

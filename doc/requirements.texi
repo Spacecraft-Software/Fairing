@@ -787,6 +787,26 @@ draft
 M7
 @end table
 
+@anchor{FRN-SRS-110}
+@subheading FRN-SRS-110 --- The splash stays on screen across switch-root
+@cindex FRN-SRS-110
+@table @asis
+@item Requirement
+When the initrd splash stops at switch-root while drawing on DRM/KMS and the real root is mounted at @code{/sysroot}, Fairing shall, before releasing the display, set the foreground console's default background and foreground palette entries to the theme's canvas and text colours, hide its cursor, clear it, and then write its last frame into that DRM driver's console framebuffer, leaving it there.
+@item Rationale
+The kernel scans out its console again when the initrd splash lets the display go; unprepared, the console shows black for the second before the stage-2 splash draws (reported on the T490s, 2026-12-05). Nothing runs across switch-root. A splash stopped before the root is mounted, as for emergency mode, leaves a plain console for the shell.
+@item Source
+@ref{FRN-NEED-001}, T490s boot, 2026-12-05.
+@item Priority
+expected
+@item Verification
+test
+@item Status
+draft
+@item Milestone
+M6
+@end table
+
 @node Theme Requirements
 @section Theme
 
