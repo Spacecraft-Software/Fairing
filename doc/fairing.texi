@@ -282,6 +282,16 @@ Reads an artefact and shows its layouts and images.
 full build carries.  The builds the NixOS module runs at boot do not, and
 answer @code{FEATURE_UNAVAILABLE}; they load compiled themes only.
 
+@cindex runaway theme
+Nickel is evaluated in a child process of @command{fairing} itself, which
+limits its own data segment to 1 GiB and its CPU time to 10 seconds before it
+evaluates, and is killed if it has not answered within 7 seconds.  A theme
+that recurses without end or allocates without bound therefore exits 2 with
+the reason (``the theme evaluator was killed by signal 6 (memory allocation
+of @dots{} failed)'', or ``did not finish evaluating''), instead of aborting
+@command{fairing}.  The child's verb is internal and not part of the
+interface.
+
 @node preview
 @section @command{fairing preview}
 
@@ -610,7 +620,7 @@ build of Fairing into the systemd initrd, adds @code{simpledrm} and the
 listed KMS drivers to the initrd (and @code{evdev}, through which the password
 agent and the journal overlay read keyboards, with @command{journalctl} for
 the overlay), adds @code{quiet} and @code{splash} to the
-kernel command line, and installs four units.  The module requires the
+kernel command line, and installs five units.  The module requires the
 systemd initrd and greetd, and refuses a configuration that also enables
 Plymouth or names an unregistered palette.
 
@@ -632,6 +642,16 @@ read-only except its own two directories, and no network.
 @item fairing-handoff.service
 Runs once logins are allowed, just before greetd: writes the handoff marker,
 stops @code{fairing.service} and waits for it to exit.
+@item fairing-finished.service
+@cindex boot-finished
+Ends a boot that greetd never takes over, such as one started with
+@code{systemd.unit=multi-user.target} or one where greetd fails to start.
+Wanted by @code{multi-user.target} and ordered after it, greetd and the
+handoff, it writes the marker @file{/run/fairing/finished} and stops
+@code{fairing.service}, which leaves with reason @code{boot-finished}.
+When greetd took the screen the splash is already gone, and the unit is
+skipped.  It talks to systemd over its private socket, so it works when the
+splash has no D-Bus connection to see the boot finish by itself.
 @item fairing-shutdown@@@var{action}.service
 @cindex shutdown splash
 One unit for each final action, @code{poweroff}, @code{reboot}, @code{halt},

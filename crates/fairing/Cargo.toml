@@ -21,7 +21,9 @@ default = ["theme-tool", "dbus"]
 # `fairing theme check` / `compile`: Nickel evaluation and PNG decoding. The
 # NixOS module builds the splash without it (the boot path only loads
 # compiled themes), keeping the evaluator off the boot path.
-theme-tool = ["fairing-theme/compile"]
+# Nickel runs in a child process that limits itself with setrlimit
+# (`rustix/process`), so a runaway theme cannot abort the command (T-050).
+theme-tool = ["fairing-theme/compile", "rustix/process"]
 # The systemd D-Bus client of the stage-2 splash (FRN-SRS-012, FRN-SRS-034,
 # FRN-SRS-050). The initrd has no bus, so its copy is built without it;
 # without it `--stage system` drives the bar from the cached duration.

@@ -46,7 +46,11 @@ pub struct ThemeError {
 }
 
 impl ThemeError {
-    pub(crate) fn new(kind: ThemeErrorKind, input: impl Into<String>) -> Self {
+    /// An error of `kind` carrying `input`: for an application that runs a
+    /// step of the compiler elsewhere, such as Nickel evaluation in a child
+    /// process, and reports its failure in the same terms.
+    #[must_use]
+    pub fn new(kind: ThemeErrorKind, input: impl Into<String>) -> Self {
         Self {
             kind,
             input: input.into(),

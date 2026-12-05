@@ -14,7 +14,22 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Added
 
-- Terminal progress for `fairing preview` (FRN-SRS-109, draft, optional): the simulated
+- Nickel themes are evaluated in a bounded child process (T-050). `theme check`,
+  `theme compile` and `preview` with a `.ncl` theme run the evaluator in a child of
+  `fairing` that limits its data segment to 1 GiB and its CPU time to 10 s, and kill it
+  after 7 s. A theme that recurses without end or allocates without bound now exits 2
+  with the reason, where it could abort the command before. The child's verb,
+  `theme-worker`, is hidden from `--help`, `schema` and `describe`.
+
+- A boot that ends without greetd ends the stage-2 splash even when the splash has no
+  D-Bus connection (FRN-SRS-111; T-051). The NixOS module adds
+  `fairing-finished.service`, wanted by `multi-user.target` and ordered after it,
+  greetd and the handoff: it writes `/run/fairing/finished` and stops the splash, which
+  leaves as `boot-finished`. When greetd took the screen the splash is already gone and
+  the unit is skipped. A new VM test, `vm-finished`, boots with greetd off and the bus
+  hidden from the splash.
+
+- Terminal progress for `fairing preview` (FRN-SRS-109, optional): the simulated
   bar is also reported as OSC 9;4 progress in the terminal's tab or taskbar, on stderr,
   only when stderr is a terminal and no agent, CI harness, `TERM=dumb` or multiplexer is
   present, on an allow-listed terminal (Windows Terminal, ConEmu, Ghostty, VS Code, Rio,
@@ -23,7 +38,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   SIGTERM leaves it to the terminal. The new global `--term-protocols` flag and
   `SPACECRAFT_TERM_PROTOCOLS` take `+progress`, `-progress` or `-all`.
 
-- The shutdown splash says what follows (FRN-SRS-107, FRN-SRS-108, draft): "Restarting" on
+- The shutdown splash says what follows (FRN-SRS-107, FRN-SRS-108): "Restarting" on
   a reboot, kexec or soft reboot, "Powering off" on power-off, "Halting" on halt.
   `fairing splash --stage shutdown --action <action>` picks the line and reports it as
   `action`; the theme contract's optional `layouts.shutdown.messages` give each action
@@ -36,7 +51,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   recoloured to `currentColor`). It replaces the payload-fairing mark, scales to any
   mode and follows the high-contrast and mono variants like the rest of the theme.
 
-- `fairing splash --handoff-console <path>` (FRN-SRS-106, draft): at the greetd handoff,
+- `fairing splash --handoff-console <path>` (FRN-SRS-106): at the greetd handoff,
   before the display is released, stage 2 paints the greeter's console with the theme's
   canvas and text colours (palette entries 0 and 7), hides its cursor and clears it, so
   the kernel never shows a black console between the splash and the greeter. The NixOS
@@ -59,13 +74,17 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Fixed
 
-- No black second at switch-root (FRN-SRS-110, draft): the initrd splash used to let the
+- No black second at switch-root (FRN-SRS-110): the initrd splash used to let the
   display go and the kernel showed its black text console until the stage-2 splash drew
   again (reported on the T490s). Before it stops at switch-root on DRM/KMS, with the real
   root mounted, the initrd splash now gives the foreground console the theme's canvas and
   text colours, hides its cursor, clears it and copies its last frame into the DRM
   driver's console framebuffer, so the kernel brings back the splash itself. A step that
   fails is a `SWITCH_ROOT_CONSOLE` warning.
+
+- The NixOS module evaluates on NixOS 26.11, which removed the scripted initrd and with
+  it `boot.initrd.systemd.enable`: the systemd-initrd assertion now holds there without
+  reading the removed option, and still applies on earlier releases.
 
 - Replace the yanked async-executor release with its compatible patch so the
   dependency-policy check passes without weakening the yanked-crate policy.
@@ -76,6 +95,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   writes now drop a line that cannot be written.
 
 ### Changed
+
+- The maintainer baselined FRN-SRS-106 to FRN-SRS-111 on 2026-12-05 and confirmed the
+  in-draft amendments of FRN-SRS-035 and FRN-SRS-090 (the per-action shutdown units and
+  `fairing-finished.service`).
 
 - The initrd copy of the splash (`fairing-initrd`) is built with `opt-level = "s"`,
   which keeps it inside its 2.5 MiB budget (2.13 MiB, a 14.8 % margin); the stage-2 and
@@ -238,9 +261,3 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   `withDbus` switches.
 
 [Unreleased]: https://github.com/Spacecraft-Software/Fairing/commits/main
-
-### Fixed
-
-- The NixOS module evaluates on NixOS 26.11, which removed the scripted initrd and with
-  it `boot.initrd.systemd.enable`: the systemd-initrd assertion now holds there without
-  reading the removed option, and still applies on earlier releases.

@@ -40,8 +40,8 @@ use crate::splash::notify::Notifier;
 use crate::splash::overlay::Overlay;
 use crate::splash::progress::{Bar, Inputs, Stage, target};
 use crate::splash::state::{
-    DURATIONS_FILE, Durations, HANDOFF_FILE, HANDOFF_MARKER, Handoff, read_durations, read_handoff,
-    write_durations, write_handoff,
+    DURATIONS_FILE, Durations, FINISHED_MARKER, HANDOFF_FILE, HANDOFF_MARKER, Handoff,
+    read_durations, read_handoff, write_durations, write_handoff,
 };
 use crate::splash::switch_root::{Held, HoldPaths, is_mount_point};
 
@@ -828,6 +828,15 @@ impl Session {
             && terminating
             && !stopping
             && (exit_after || plan.paths.runtime.join(HANDOFF_MARKER).exists());
+        // Implements: FRN-SRS-111
+        //
+        // The module's stop once the boot is done without greetd: the one end
+        // a stage-2 splash with no D-Bus connection has besides shutdown.
+        let finished = plan.stage == Stage::System
+            && terminating
+            && !stopping
+            && !handed_over
+            && plan.paths.runtime.join(FINISHED_MARKER).exists();
         let inputs = Inputs {
             elapsed: now.saturating_sub(timeline.stage_origin),
             cached: self.durations.and_then(|d| match plan.stage {
@@ -892,13 +901,16 @@ impl Session {
                 env.invocation,
             ));
         }
-        terminating.then_some(match (exit_after, plan.stage, stopping, handed_over) {
-            (true, _, _, _) => Reason::ExitAfter,
-            (false, Stage::Initrd, _, _) => Reason::SwitchRoot,
-            (false, Stage::Shutdown, _, _) | (false, Stage::System, true, _) => Reason::Shutdown,
-            (false, Stage::System, false, true) => Reason::Handoff,
-            (false, Stage::System, false, false) => Reason::Stopped,
-        })
+        terminating.then_some(
+            match (exit_after, plan.stage, stopping, handed_over, finished) {
+                (true, ..) => Reason::ExitAfter,
+                (false, Stage::Initrd, ..) => Reason::SwitchRoot,
+                (false, Stage::Shutdown, ..) | (false, Stage::System, true, ..) => Reason::Shutdown,
+                (false, Stage::System, false, true, _) => Reason::Handoff,
+                (false, Stage::System, false, false, true) => Reason::BootFinished,
+                (false, Stage::System, false, false, false) => Reason::Stopped,
+            },
+        )
     }
 
     /// One agent tick: the open question as the frame draws it. An agent that
@@ -1599,6 +1611,14 @@ mod tests {
             std::fs::write(runtime.join(HANDOFF_MARKER), b"").unwrap_or_else(|e| panic!("{e}"));
         }
 
+        /// What the module's `fairing-finished.service` does before it
+        /// stops the splash.
+        fn mark_finished(&self) {
+            let runtime = self.paths().runtime;
+            std::fs::create_dir_all(&runtime).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(runtime.join(FINISHED_MARKER), b"").unwrap_or_else(|e| panic!("{e}"));
+        }
+
         fn notifications(&self) -> Vec<String> {
             let mut buf = [0_u8; 64];
             let mut out = Vec::new();
@@ -1795,6 +1815,41 @@ mod tests {
             "stage 2 measured {stage2:?}"
         );
         assert_eq!(cached.initrd, Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn the_finished_marker_ends_a_splash_without_d_bus_as_boot_finished() {
+        // Verifies: FRN-SRS-111
+        let harness = Harness::new();
+        let plan = harness.plan(Stage::System, None);
+        harness.mark_finished();
+        let outcome = harness.run(&plan, true, Vec::new(), memory);
+        assert_eq!(outcome.reason, Reason::BootFinished);
+        assert!(!outcome.dbus);
+        assert!(outcome.bar < 1.0, "{}", outcome.bar);
+        // Not a handoff: no duration is cached and no console is touched.
+        assert!(!plan.paths.state.join(DURATIONS_FILE).exists());
+    }
+
+    #[test]
+    fn the_handoff_marker_wins_over_the_finished_marker() {
+        // Verifies: FRN-SRS-111
+        let harness = Harness::new();
+        let plan = harness.plan(Stage::System, None);
+        harness.mark_finished();
+        harness.mark_handoff();
+        let outcome = harness.run(&plan, true, Vec::new(), memory);
+        assert_eq!(outcome.reason, Reason::Handoff);
+    }
+
+    #[test]
+    fn the_finished_marker_does_not_end_a_splash_that_is_not_signalled() {
+        // Verifies: FRN-SRS-111
+        let harness = Harness::new();
+        let plan = harness.plan(Stage::System, Some(Duration::from_millis(50)));
+        harness.mark_finished();
+        let outcome = harness.run(&plan, false, Vec::new(), memory);
+        assert_eq!(outcome.reason, Reason::ExitAfter);
     }
 
     #[test]

@@ -308,11 +308,12 @@ pub fn find_command<'a>(root: &'a clap::Command, path: &str) -> Option<&'a clap:
 
 /// The path of every runnable verb below `command`: the commands with no
 /// subcommands of their own, depth first (`describe`, `theme check`, ...).
+/// A hidden verb (the internal `theme-worker`) is not part of the surface.
 #[cfg(test)]
 #[must_use]
 pub fn leaf_paths(command: &clap::Command) -> Vec<String> {
     let mut paths = Vec::new();
-    for sub in command.get_subcommands() {
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let name = sub.get_name().to_owned();
         if sub.has_subcommands() {
             paths.extend(

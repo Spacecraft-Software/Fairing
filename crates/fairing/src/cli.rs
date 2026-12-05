@@ -358,6 +358,11 @@ pub enum Command {
         after_help = "Examples:\n  fairing splash --stage initrd --theme steelbore.fairing\n  fairing splash --stage system --theme steelbore.fairing\n  fairing splash --stage system --dry-run --json"
     )]
     Splash(Box<SplashArgs>),
+    /// Internal: evaluates a Nickel theme for `theme check | compile` and
+    /// `preview` in a bounded child process (T-050). Hidden from `--help`,
+    /// `schema` and `describe`: nothing but this executable runs it.
+    #[command(name = "theme-worker", hide = true)]
+    ThemeWorker(ThemeSourceArgs),
 }
 
 /// The `theme` verbs.

@@ -4,14 +4,15 @@
 # NixOS VM test: an unencrypted Bravais-shaped machine boots through both
 # splash instances to greetd. CI runs it under KVM.
 #
-# Verifies: FRN-SRS-014, FRN-SRS-015, FRN-SRS-017, FRN-SRS-032, FRN-SRS-035, FRN-SRS-036, FRN-SRS-070, FRN-SRS-107
+# Verifies: FRN-SRS-014, FRN-SRS-015, FRN-SRS-017, FRN-SRS-032, FRN-SRS-035, FRN-SRS-036, FRN-SRS-070, FRN-SRS-107, FRN-SRS-111
 #
 # What it checks:
 #   - the initrd instance drew on DRM and stopped at switch-root;
 #   - the stage-2 instance carried the bar over, became ready, drew, and
 #     stopped on the greetd handoff with exit 0, once logins were allowed and
 #     before greetd started;
-#   - the duration cache was written and /run/fairing is gone afterwards;
+#   - the duration cache was written and /run/fairing is gone afterwards, so
+#     the end-of-boot stop, which waited for greetd, was skipped;
 #   - switch-to-configuration, as nixos-rebuild switch runs it, does not
 #     start the splash again over the running session;
 #   - the reboot shutdown splash, started as reboot.target starts it, draws
@@ -110,6 +111,11 @@ pkgs.testers.runNixOSTest {
 
     machine.succeed("test -s /var/lib/fairing/boot-duration")
     machine.succeed("test ! -e /run/fairing")
+    # The end-of-boot stop waited for greetd and found the splash gone.
+    machine.wait_until_succeeds(
+        "test \"$(systemctl show fairing-finished.service -p ConditionTimestampMonotonic --value)\" -gt 0"
+    )
+    machine.succeed("test \"$(systemctl show fairing-finished.service -p ConditionResult --value)\" = no")
 
     # What nixos-rebuild switch runs: it restarts every active target.
     machine.succeed("/run/current-system/bin/switch-to-configuration test")

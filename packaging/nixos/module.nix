@@ -7,7 +7,8 @@
 # Two units carry the splash. `fairing-initrd.service` draws from early boot
 # until switch-root and leaves the bar value in /run/fairing/state;
 # `fairing.service` picks it up after switch-root and holds the screen until
-# greetd starts, when `fairing-handoff.service` stops it. A third,
+# greetd starts, when `fairing-handoff.service` stops it (or, on a boot that
+# ends without greetd, `fairing-finished.service`). A third,
 # `fairing-shutdown@<action>.service`, one per final target (poweroff,
 # reboot, halt, kexec, soft-reboot), draws the theme's shutdown layout with
 # that action's line until the final kill (FRN-SRS-035, FRN-SRS-107).
@@ -478,6 +479,37 @@ in
         Type = "oneshot";
         ExecStart = [
           "-${pkgs.coreutils}/bin/touch /run/fairing/handoff"
+          "-${config.systemd.package}/bin/systemctl stop fairing.service"
+        ];
+      };
+    };
+
+    # Implements: FRN-SRS-111
+    #
+    # The end of a boot that greetd never takes over: `systemd.unit=
+    # multi-user.target`, or a greetd that fails to start. With D-Bus up the
+    # splash sees the boot finish itself; without it, nothing else would end
+    # it before shutdown (T-051). Ordered after greetd and the handoff, it
+    # runs only once greetd's start, if queued, is done, and by then a handoff
+    # has removed /run/fairing, so the condition skips it; with no greetd in
+    # the transaction those orderings are void and it runs once
+    # multi-user.target is reached. systemctl talks to PID 1 over its private
+    # socket, so this needs no D-Bus either. Both commands may fail, as in the
+    # handoff.
+    systemd.services.fairing-finished = {
+      description = "Fairing leaves a boot that finished without greetd";
+      unitConfig.ConditionPathIsDirectory = "/run/fairing";
+      after = [
+        "multi-user.target"
+        "greetd.service"
+        "fairing-handoff.service"
+      ];
+      wantedBy = [ "multi-user.target" ];
+      restartIfChanged = false;
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = [
+          "-${pkgs.coreutils}/bin/touch /run/fairing/finished"
           "-${config.systemd.package}/bin/systemctl stop fairing.service"
         ];
       };

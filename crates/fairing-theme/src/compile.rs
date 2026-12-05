@@ -121,6 +121,27 @@ pub fn compile_file(path: &Path) -> Result<CompiledTheme, ThemeError> {
     compile_value(&evaluated, &ThemeDir::of(path), &crate::png_asset::decode)
 }
 
+/// Compiles the Nickel theme at `path`, evaluated by `evaluate` into the JSON
+/// text [`crate::nickel::evaluate_json`] returns.
+///
+/// This is how an application runs the evaluator somewhere it can bound, such
+/// as a child process under memory and stack limits (T-050); assets are still
+/// read relative to the theme's directory, in the caller's process.
+///
+/// # Errors
+///
+/// What `evaluate` returns; [`ThemeErrorKind::InvalidSource`] for text that is
+/// not JSON; otherwise as [`compile_file`].
+pub fn compile_file_with(
+    path: &Path,
+    evaluate: &dyn Fn(&Path) -> Result<String, ThemeError>,
+) -> Result<CompiledTheme, ThemeError> {
+    let json = evaluate(path)?;
+    let evaluated: Value = serde_json::from_str(&json)
+        .map_err(|e| source_error(format!("the evaluated theme is not JSON: {e}")))?;
+    compile_value(&evaluated, &ThemeDir::of(path), &crate::png_asset::decode)
+}
+
 /// Compiles theme JSON (what `nickel export` prints for a theme with the
 /// contract applied) without evaluating Nickel.
 ///
