@@ -45,7 +45,7 @@ pub const HANDOFF_MARKER: &str = "handoff";
 /// `multi-user.target` is reached and greetd has not taken the screen, just
 /// before it stops the splash, so the SIGTERM that follows ends the run as
 /// `boot-finished` rather than `stopped`. It is what ends a stage-2 splash
-/// that has no D-Bus connection to see the boot finish (FRN-SRS-110).
+/// that has no D-Bus connection to see the boot finish (FRN-SRS-111).
 pub const FINISHED_MARKER: &str = "finished";
 /// File name of the duration cache, under [`STATE_DIR`].
 pub const DURATIONS_FILE: &str = "boot-duration";

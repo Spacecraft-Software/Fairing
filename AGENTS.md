@@ -147,7 +147,7 @@ will not be green there.
   stage-2 SIGTERM is reason `stopped`, and a boot that finishes without greetd ends
   the splash with reason `boot-finished`: seen on D-Bus, or, with no bus, from
   `fairing-finished.service` (after `multi-user.target`, greetd and the
-  handoff; it writes `/run/fairing/finished` before the stop) (FRN-SRS-110). Never add
+  handoff; it writes `/run/fairing/finished` before the stop) (FRN-SRS-111). Never add
   `Conflicts=greetd.service` (systemd drops greetd's start from the boot transaction).
   At the handoff, and only then, `--handoff-console` (greetd's VT, from the
   module) is painted with the theme canvas before the output is released

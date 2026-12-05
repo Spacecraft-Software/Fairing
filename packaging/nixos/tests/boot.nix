@@ -4,7 +4,7 @@
 # NixOS VM test: an unencrypted Bravais-shaped machine boots through both
 # splash instances to greetd. CI runs it under KVM.
 #
-# Verifies: FRN-SRS-014, FRN-SRS-015, FRN-SRS-017, FRN-SRS-032, FRN-SRS-035, FRN-SRS-036, FRN-SRS-070, FRN-SRS-107, FRN-SRS-110
+# Verifies: FRN-SRS-014, FRN-SRS-015, FRN-SRS-017, FRN-SRS-032, FRN-SRS-035, FRN-SRS-036, FRN-SRS-070, FRN-SRS-107, FRN-SRS-111
 #
 # What it checks:
 #   - the initrd instance drew on DRM and stopped at switch-root;

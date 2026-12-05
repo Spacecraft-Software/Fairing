@@ -773,7 +773,7 @@ impl Session {
             && terminating
             && !stopping
             && (exit_after || plan.paths.runtime.join(HANDOFF_MARKER).exists());
-        // Implements: FRN-SRS-110
+        // Implements: FRN-SRS-111
         //
         // The module's stop once the boot is done without greetd: the one end
         // a stage-2 splash with no D-Bus connection has besides shutdown.
@@ -1763,7 +1763,7 @@ mod tests {
 
     #[test]
     fn the_finished_marker_ends_a_splash_without_d_bus_as_boot_finished() {
-        // Verifies: FRN-SRS-110
+        // Verifies: FRN-SRS-111
         let harness = Harness::new();
         let plan = harness.plan(Stage::System, None);
         harness.mark_finished();
@@ -1777,7 +1777,7 @@ mod tests {
 
     #[test]
     fn the_handoff_marker_wins_over_the_finished_marker() {
-        // Verifies: FRN-SRS-110
+        // Verifies: FRN-SRS-111
         let harness = Harness::new();
         let plan = harness.plan(Stage::System, None);
         harness.mark_finished();
@@ -1788,7 +1788,7 @@ mod tests {
 
     #[test]
     fn the_finished_marker_does_not_end_a_splash_that_is_not_signalled() {
-        // Verifies: FRN-SRS-110
+        // Verifies: FRN-SRS-111
         let harness = Harness::new();
         let plan = harness.plan(Stage::System, Some(Duration::from_millis(50)));
         harness.mark_finished();

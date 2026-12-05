@@ -484,7 +484,7 @@ in
       };
     };
 
-    # Implements: FRN-SRS-110
+    # Implements: FRN-SRS-111
     #
     # The end of a boot that greetd never takes over: `systemd.unit=
     # multi-user.target`, or a greetd that fails to start. With D-Bus up the

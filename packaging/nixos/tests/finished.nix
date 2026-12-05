@@ -4,10 +4,10 @@
 # NixOS VM test: a boot that ends without greetd, with the splash cut off
 # from D-Bus, so it cannot see the boot finish. The module's
 # `fairing-finished.service` stops it once multi-user.target is reached, and
-# it leaves as `boot-finished`, exit 0 (FRN-SRS-110, T-051). `tcg = true`
+# it leaves as `boot-finished`, exit 0 (FRN-SRS-111, T-051). `tcg = true`
 # runs it without KVM.
 #
-# Verifies: FRN-SRS-110
+# Verifies: FRN-SRS-111
 {
   pkgs,
   module,

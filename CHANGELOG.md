@@ -22,7 +22,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   `theme-worker`, is hidden from `--help`, `schema` and `describe`.
 
 - A boot that ends without greetd ends the stage-2 splash even when the splash has no
-  D-Bus connection (FRN-SRS-110, draft; T-051). The NixOS module adds
+  D-Bus connection (FRN-SRS-111, draft; T-051). The NixOS module adds
   `fairing-finished.service`, wanted by `multi-user.target` and ordered after it,
   greetd and the handoff: it writes `/run/fairing/finished` and stops the splash, which
   leaves as `boot-finished`. When greetd took the screen the splash is already gone and
