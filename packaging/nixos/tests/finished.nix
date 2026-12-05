@@ -27,6 +27,8 @@ pkgs.testers.runNixOSTest {
       };
       boot.initrd.systemd.enable = true;
       systemd.services.fairing.serviceConfig.TimeoutStartSec = lib.mkIf tcg (lib.mkForce "120s");
+      # Under emulation the agent's ExecStopPost= outlasts the 1 s stop bound.
+      systemd.services.fairing.serviceConfig.TimeoutStopSec = lib.mkIf tcg (lib.mkForce "30s");
       boot.initrd.systemd.services.fairing-initrd.serviceConfig.TimeoutStartSec = lib.mkIf tcg (
         lib.mkForce "120s"
       );
