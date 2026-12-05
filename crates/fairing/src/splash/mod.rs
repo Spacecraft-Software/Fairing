@@ -27,6 +27,7 @@ pub mod overlay;
 pub mod progress;
 pub mod run;
 pub mod state;
+pub mod switch_root;
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,7 @@ use crate::splash::console::TextTarget;
 use crate::splash::notify::Notifier;
 use crate::splash::progress::Stage;
 use crate::splash::run::{AgentPaths, Environment, Outcome, OverlayPaths, Paths, Plan, Reason};
+use crate::splash::switch_root::HoldPaths;
 
 /// The runnable hint for splash failures.
 const HINT: &str = "fairing splash --stage system --dry-run";
@@ -247,6 +249,7 @@ pub fn run(
         text,
         reduced_motion,
         handoff_console: handoff_console(args, context),
+        switch_root: switch_root_console(stage, context),
     };
     let emit_diagnostic = |diagnostic: Diagnostic| diagnostic.emit(context);
     let environment = Environment {
@@ -271,6 +274,18 @@ fn handoff_console(args: &SplashArgs, context: &Context) -> Option<PathBuf> {
         args.handoff_console.as_ref(),
         context.is_agent_environment(),
     )
+}
+
+/// The console the initrd splash readies at switch-root (FRN-SRS-110): only in
+/// the initrd, and never under an agent or CI harness, where Fairing opens no
+/// VT (FRN-SRS-084).
+fn switch_root_console(stage: Stage, context: &Context) -> Option<HoldPaths> {
+    switch_root_console_for(stage, context.is_agent_environment())
+}
+
+/// [`switch_root_console`] without the context, for tests.
+fn switch_root_console_for(stage: Stage, agent_environment: bool) -> Option<HoldPaths> {
+    (stage == Stage::Initrd && !agent_environment).then(HoldPaths::system)
 }
 
 /// [`handoff_console`] without the context, for tests.
@@ -489,6 +504,22 @@ mod tests {
             panic!("not a splash invocation: {words:?}");
         };
         (*args, cli.global)
+    }
+
+    #[test]
+    fn only_the_initrd_readies_the_console_at_switch_root() {
+        // Verifies: FRN-SRS-110
+        assert_eq!(
+            switch_root_console_for(Stage::Initrd, false),
+            Some(HoldPaths::system())
+        );
+        assert_eq!(
+            switch_root_console_for(Stage::Initrd, true),
+            None,
+            "agents open no VT"
+        );
+        assert_eq!(switch_root_console_for(Stage::System, false), None);
+        assert_eq!(switch_root_console_for(Stage::Shutdown, false), None);
     }
 
     #[test]

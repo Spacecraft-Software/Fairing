@@ -153,6 +153,12 @@ will not be green there.
   module) is painted with the theme canvas before the output is released
   (FRN-SRS-106); never write it on any other reason, and under an agent or CI
   harness it is dropped before the run starts, so no VT is opened (FRN-SRS-084).
+  At switch-root, and only there, the initrd splash drawing on DRM with `/sysroot`
+  mounted readies `/dev/tty0` the same way and then writes its last frame into the
+  DRM driver's console framebuffer (`fairing_render::leave_frame`: `/dev/fb0` whose
+  name ends in `drmfb`, never restored), so the kernel brings back the splash, not a
+  black console (FRN-SRS-110); nothing runs across switch-root, and a splash stopped
+  before the root is mounted leaves the emergency shell a plain console.
   `fairing.service` only starts while `/run/fairing` exists (the initrd unit leaves it,
   the stage-2 unit removes it), so `nixos-rebuild switch` never restarts the splash.
 - The password agent (`fairing_askpass::agent::Agent`) is one more non-blocking input of

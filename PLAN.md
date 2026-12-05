@@ -73,6 +73,7 @@ reads this file.
 ## M6 — Greeter handoff
 
 - [ ] P-060 Seamless handoff to the greeter: greetd's console painted with the theme canvas before the display is released, so no black console shows between the splash and Gantry (FRN-SRS-106)
+- [ ] P-061 Seamless switch-root: the initrd splash leaves its last frame on the console the kernel brings back, so no black second shows before the stage-2 splash draws (FRN-SRS-110)
 
 ## M7 — Shutdown actions
 

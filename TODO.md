@@ -22,6 +22,8 @@ done and checked. `cargo xtask progress` reads this file for the `TODO` row.
 ## M6 — Greeter handoff
 
 - [x] T-093 `--handoff-console <path>`: at the greetd handoff, before the display is released, stage 2 writes the theme's canvas and text colours into the console's palette entries 0 and 7, hides the cursor and clears it; a console that cannot be opened is a `HANDOFF_CONSOLE` warning, never a failed handoff; the NixOS module passes greetd's VT; draft requirement FRN-SRS-106 with tests (Gantry P-021)
+- [x] T-099 No black console at switch-root: before the initrd splash stops there on DRM/KMS with `/sysroot` mounted, it readies the foreground console (`/dev/tty0`) with the theme's canvas and text colours, hides its cursor and clears it, then writes its last frame into the DRM driver's console framebuffer (`fairing_render::leave_frame`, `/dev/fb0` named `*drmfb` only); each failed step is a `SWITCH_ROOT_CONSOLE` warning; never under an agent or CI harness; draft requirement FRN-SRS-110 with tests (reported on the T490s, 2026-12-05)
+- [ ] T-100 FRN-SRS-110 baselined and verified by a recorded boot on the T490s: the logo stays up from the initrd splash to the stage-2 splash, with no black second (maintainer)
 - [ ] T-094 FRN-SRS-106 baselined and verified by a recorded boot on the T490s with Gantry: no black console between the splash and the login screen (maintainer)
 
 ## M5 — Release 0.1
