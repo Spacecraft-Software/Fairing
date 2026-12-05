@@ -14,6 +14,21 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Added
 
+- Nickel themes are evaluated in a bounded child process (T-050). `theme check`,
+  `theme compile` and `preview` with a `.ncl` theme run the evaluator in a child of
+  `fairing` that limits its data segment to 1 GiB and its CPU time to 10 s, and kill it
+  after 7 s. A theme that recurses without end or allocates without bound now exits 2
+  with the reason, where it could abort the command before. The child's verb,
+  `theme-worker`, is hidden from `--help`, `schema` and `describe`.
+
+- A boot that ends without greetd ends the stage-2 splash even when the splash has no
+  D-Bus connection (FRN-SRS-110, draft; T-051). The NixOS module adds
+  `fairing-finished.service`, wanted by `multi-user.target` and ordered after it,
+  greetd and the handoff: it writes `/run/fairing/finished` and stops the splash, which
+  leaves as `boot-finished`. When greetd took the screen the splash is already gone and
+  the unit is skipped. A new VM test, `vm-finished`, boots with greetd off and the bus
+  hidden from the splash.
+
 - Terminal progress for `fairing preview` (FRN-SRS-109, draft, optional): the simulated
   bar is also reported as OSC 9;4 progress in the terminal's tab or taskbar, on stderr,
   only when stderr is a terminal and no agent, CI harness, `TERM=dumb` or multiplexer is
@@ -58,6 +73,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   support window, and the dev shell carries pdfTeX for `make pdf`.
 
 ### Fixed
+
+- The NixOS module evaluates on NixOS 26.11, which removed the scripted initrd and with
+  it `boot.initrd.systemd.enable`: the systemd-initrd assertion now holds there without
+  reading the removed option, and still applies on earlier releases.
 
 - Replace the yanked async-executor release with its compatible patch so the
   dependency-policy check passes without weakening the yanked-crate policy.
@@ -230,9 +249,3 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
   `withDbus` switches.
 
 [Unreleased]: https://github.com/Spacecraft-Software/Fairing/commits/main
-
-### Fixed
-
-- The NixOS module evaluates on NixOS 26.11, which removed the scripted initrd and with
-  it `boot.initrd.systemd.enable`: the systemd-initrd assertion now holds there without
-  reading the removed option, and still applies on earlier releases.

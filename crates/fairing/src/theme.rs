@@ -187,7 +187,32 @@ pub fn compile_source(path: &Path, invocation: &str) -> Result<CompiledTheme, Ap
             invocation,
         ));
     }
-    fairing_theme::compile::compile_file(path).map_err(|e| theme_error(&e, path, invocation))
+    fairing_theme::compile::compile_file_with(path, &crate::theme_worker::evaluate)
+        .map_err(|e| theme_error(&e, path, invocation))
+}
+
+/// The hidden `theme-worker` verb: the bounded child that evaluates a theme
+/// for [`compile_source`] (T-050).
+///
+/// # Errors
+///
+/// As [`crate::theme_worker::run_child`].
+#[cfg(feature = "theme-tool")]
+pub fn run_worker(path: &Path, invocation: &str) -> Result<(), AppError> {
+    crate::theme_worker::run_child(path, invocation)
+}
+
+/// Without `theme-tool` there is nothing to evaluate with.
+///
+/// # Errors
+///
+/// Always `FEATURE_UNAVAILABLE`.
+#[cfg(not(feature = "theme-tool"))]
+pub fn run_worker(_path: &Path, invocation: &str) -> Result<(), AppError> {
+    Err(AppError::feature_unavailable(
+        "this build of fairing cannot evaluate Nickel themes (built without `theme-tool`)",
+        invocation,
+    ))
 }
 
 /// Without `theme-tool` a Nickel theme cannot be evaluated.

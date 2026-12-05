@@ -26,6 +26,8 @@ mod splash;
 mod term_protocols;
 mod theme;
 mod theme_file;
+#[cfg(feature = "theme-tool")]
+mod theme_worker;
 mod time;
 
 use std::process::ExitCode;
@@ -90,6 +92,7 @@ fn run(cli: &Cli, context: &Context, invocation: &str, origin: Instant) -> Resul
         }
         Some(Command::Splash(args)) => splash::run(args, context, invocation, &cli.global, origin),
         Some(Command::Theme { command }) => theme::run(command, context, invocation, &cli.global),
+        Some(Command::ThemeWorker(args)) => theme::run_worker(&args.path, invocation),
         None => Err(AppError::missing_argument(
             "no subcommand given",
             "fairing describe --json",

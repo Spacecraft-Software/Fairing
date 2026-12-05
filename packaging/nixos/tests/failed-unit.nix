@@ -37,6 +37,10 @@ pkgs.testers.runNixOSTest {
       # display-manager.service): the splash would otherwise stop at the
       # handoff, and the failure would never be its reason to go.
       systemd.services.greetd.enable = lib.mkForce false;
+      # Nor may the end of the boot: with greetd gone, the module stops the
+      # splash once multi-user.target is reached (FRN-SRS-110), which is the
+      # moment `doomed` fails.
+      systemd.services.fairing-finished.enable = lib.mkForce false;
 
       # It fails only once the splash can see it fail: after the splash is up
       # and the bus is running, with time for a first reading. A failure the

@@ -916,8 +916,8 @@ id = "FRN-SRS-090"
 group = "platform"
 milestone = "M2"
 title = "The NixOS module enables the whole feature"
-text = "The NixOS module `steelbore.fairing` shall, when enabled, install `fairing-initrd.service`, `fairing.service`, `fairing-handoff.service` and one `fairing-shutdown@<action>.service` for each final action, compile the configured theme into the initrd, add the KMS and simpledrm modules to `boot.initrd.kernelModules`, and set the `quiet` and `splash` kernel parameters."
-rationale = "One switch enables the whole feature. Amended and baselined at G1 (2026-10-16). Amended in draft on 2026-10-26 for the per-action shutdown units (FRN-SRS-108), for the maintainer's confirmation."
+text = "The NixOS module `steelbore.fairing` shall, when enabled, install `fairing-initrd.service`, `fairing.service`, `fairing-handoff.service`, `fairing-finished.service` and one `fairing-shutdown@<action>.service` for each final action, compile the configured theme into the initrd, add the KMS and simpledrm modules to `boot.initrd.kernelModules`, and set the `quiet` and `splash` kernel parameters."
+rationale = "One switch enables the whole feature. Amended and baselined at G1 (2026-10-16). Amended in draft on 2026-10-26 for the per-action shutdown units (FRN-SRS-108), and on 2026-12-05 for `fairing-finished.service` (FRN-SRS-110), for the maintainer's confirmation."
 source = ["FRN-NEED-001", "decision 8"]
 priority = "mandatory"
 verification = "inspection"
@@ -1082,5 +1082,17 @@ text = "`fairing preview` shall report its simulated bar as OSC 9;4 progress on 
 rationale = "A terminal that reads OSC 9 as a notification would pop one per update, so emission is allow-listed; the bar is decorative and the verb reports progress in its own output as well (spacecraft-tui-protocols 1.0.0, rules 1 to 5)."
 source = ["FRN-NEED-001", "Spacecraft CLI Standard v1.1.0", "spacecraft-tui-protocols 1.0.0"]
 priority = "optional"
+verification = "test"
+status = "draft"
+
+[[requirement]]
+id = "FRN-SRS-110"
+group = "lifecycle"
+milestone = "M4"
+title = "A boot that ends without greetd ends the stage-2 splash"
+text = "The NixOS module shall stop the stage-2 splash once `multi-user.target` is reached and greetd's start, if it was queued, has completed, writing a marker first; a stage-2 splash stopped with that marker and without the handoff marker shall end with reason `boot-finished`, draw no full bar and cache no durations."
+rationale = "Without a D-Bus connection the splash cannot see the boot finish, and a boot to a target without greetd (`systemd.unit=multi-user.target`, or greetd failing) would leave it holding the screen until shutdown. The module knows when the boot is done; a time bound in the splash would guess, and a slow fsck or a long passphrase prompt would outlast any guess (T-051)."
+source = ["FRN-NEED-001", "decision 5"]
+priority = "mandatory"
 verification = "test"
 status = "draft"

@@ -123,6 +123,67 @@ pub fn evaluate(path: &Path) -> Result<serde_json::Value, ThemeError> {
     }
 }
 
+/// [`evaluate`], as JSON text: what a child process hands back to the
+/// process that bounds it (T-050).
+///
+/// # Errors
+///
+/// As [`evaluate`].
+pub fn evaluate_json(path: &Path) -> Result<String, ThemeError> {
+    let value = evaluate(path)?;
+    serde_json::to_string(&value)
+        .map_err(|e| source_error(format!("the evaluated theme is not JSON data: {e}")))
+}
+
+/// The one line an evaluation worker writes for `outcome`, read back by
+/// [`read_worker_reply`].
+///
+/// A theme is `{"ok":"<the theme as JSON text>"}`; a refusal is
+/// `{"error":{"kind":"contract"|"invalid-source","message":"…"}}`, so
+/// Nickel's diagnostic crosses the process boundary verbatim (FRN-SRS-041).
+#[must_use]
+pub fn worker_reply(outcome: &Result<String, ThemeError>) -> String {
+    let reply = match outcome {
+        Ok(json) => serde_json::json!({ "ok": json }),
+        Err(error) => serde_json::json!({
+            "error": {
+                "kind": match error.kind() {
+                    ThemeErrorKind::Contract => "contract",
+                    _ => "invalid-source",
+                },
+                "message": error.input(),
+            }
+        }),
+    };
+    reply.to_string()
+}
+
+/// The outcome a worker reported in `line` ([`worker_reply`]).
+///
+/// # Errors
+///
+/// The worker's own refusal; [`ThemeErrorKind::InvalidSource`] for a line
+/// that is not a reply.
+pub fn read_worker_reply(line: &str) -> Result<String, ThemeError> {
+    let reply: serde_json::Value = serde_json::from_str(line)
+        .map_err(|e| source_error(format!("the theme evaluator's reply is not JSON: {e}")))?;
+    if let Some(json) = reply.get("ok").and_then(serde_json::Value::as_str) {
+        return Ok(json.to_owned());
+    }
+    let error = reply.get("error").ok_or_else(|| {
+        source_error("the theme evaluator's reply holds neither a theme nor an error")
+    })?;
+    let message = error
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("the theme evaluator gave no reason");
+    let kind = match error.get("kind").and_then(serde_json::Value::as_str) {
+        Some("contract") => ThemeErrorKind::Contract,
+        _ => ThemeErrorKind::InvalidSource,
+    };
+    Err(ThemeError::new(kind, message))
+}
+
 fn evaluate_program(mut program: Program<CacheImpl>) -> Result<serde_json::Value, ThemeError> {
     let value = match program.eval_full_for_export() {
         Ok(value) => value,
@@ -283,6 +344,34 @@ mod tests {
         let value = evaluate(&path).unwrap_or_else(|e| panic!("{e}: {}", e.input()));
         assert_eq!(value["layouts"]["boot"]["bar"]["x"], 640);
         assert!(string_literal("a\nb").is_err());
+    }
+
+    #[test]
+    fn a_worker_reply_carries_the_theme_or_the_diagnostic_verbatim() {
+        // Verifies: FRN-SRS-041
+        let json = evaluate_json(&reference()).unwrap_or_else(|e| panic!("{e}"));
+        let line = worker_reply(&Ok(json.clone()));
+        assert!(!line.contains('\n'), "one line: {line}");
+        assert_eq!(read_worker_reply(&line), Ok(json));
+
+        let report = "error: contract broken\n  ┌─ theme.ncl:3:9\n";
+        let refused = ThemeError::new(ThemeErrorKind::Contract, report);
+        let line = worker_reply(&Err(refused.clone()));
+        assert!(!line.contains('\n'), "one line: {line}");
+        assert_eq!(read_worker_reply(&line), Err(refused));
+
+        let other = ThemeError::new(ThemeErrorKind::InvalidSource, "too slow");
+        assert_eq!(
+            read_worker_reply(&worker_reply(&Err(other.clone()))),
+            Err(other)
+        );
+        for junk in ["", "not json", "{}", "{\"error\":{}}"] {
+            assert_eq!(
+                read_worker_reply(junk).err().map(|e| e.kind()),
+                Some(ThemeErrorKind::InvalidSource),
+                "{junk:?}"
+            );
+        }
     }
 
     #[test]

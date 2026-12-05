@@ -711,6 +711,44 @@ fn theme_check_accepts_the_reference_theme() {
 
 #[test]
 #[cfg(feature = "theme-tool")]
+fn a_runaway_theme_is_refused_with_exit_2_not_an_abort() {
+    // Verifies: FRN-SRS-041
+    // T-050: unbounded recursion and unbounded allocation run in the bounded
+    // child; the command itself answers INVALID_ARGUMENT.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    for (name, runaway) in [
+        ("recursion", "(let rec f = fun n => 1 + f (n + 1) in f 0)"),
+        (
+            "allocation",
+            "(let rec g = fun a => g (a @ a) in g [1, 2, 3, 4])",
+        ),
+    ] {
+        let path = edited_theme(dir.path(), "width = 640,", &format!("width = {runaway},"));
+        let start = std::time::Instant::now();
+        let output = fairing()
+            .args(["theme", "check", "--json"])
+            .arg(&path)
+            .assert()
+            .code(2)
+            .get_output()
+            .clone();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(15),
+            "{name}: {:?}",
+            start.elapsed()
+        );
+        let error = json(&output.stderr);
+        assert_eq!(
+            error["error"]["code"], "INVALID_ARGUMENT",
+            "{name}: {error}"
+        );
+        let message = error["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("evaluat"), "{name}: {message}");
+    }
+}
+
+#[test]
+#[cfg(feature = "theme-tool")]
 fn a_theme_without_the_complete_layout_set_is_refused() {
     // Verifies: FRN-SRS-046
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));

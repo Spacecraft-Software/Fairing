@@ -47,6 +47,7 @@ let
   initrdText = initrdUnits."fairing-initrd.service".text;
   systemText = systemUnits."fairing.service".text;
   handoffText = systemUnits."fairing-handoff.service".text;
+  finishedText = systemUnits."fairing-finished.service".text;
   # The final actions, one shutdown unit each (FRN-SRS-108).
   actions = [
     "poweroff"
@@ -136,6 +137,21 @@ let
       in
       index "touch /run/fairing/handoff" != null
       && index "touch /run/fairing/handoff" < index "systemctl stop fairing.service";
+    "FRN-SRS-110: a boot that ends without greetd stops the splash" =
+      lib.elem "multi-user.target" systemUnits."fairing-finished.service".wantedBy
+      && lib.elem "multi-user.target" (directive finishedText "After")
+      && hasLine finishedText "Type=oneshot"
+      && hasLine finishedText "ConditionPathIsDirectory=/run/fairing";
+    "FRN-SRS-110: it waits for greetd and the handoff, so a handoff is never cut short" =
+      lib.elem "greetd.service" (directive finishedText "After")
+      && lib.elem "fairing-handoff.service" (directive finishedText "After");
+    "FRN-SRS-110: the boot's end is marked before the splash is stopped" =
+      let
+        exec = lib.filter (lib.hasPrefix "ExecStart=") (lib.splitString "\n" finishedText);
+        index = needle: lib.lists.findFirstIndex (lib.hasInfix needle) null exec;
+      in
+      index "touch /run/fairing/finished" != null
+      && index "touch /run/fairing/finished" < index "systemctl stop fairing.service";
     "the stop is not carried by greetd, which is Type=idle" =
       !(lib.hasInfix "fairing" greetdText);
     "FRN-SRS-032: fairing.service does not conflict with greetd.service" =
