@@ -230,7 +230,8 @@ mod tests {
     use super::*;
 
     fn sh(script: &str) -> Command {
-        let mut command = Command::new("/bin/sh");
+        // From PATH: a build sandbox such as Guix's has no /bin/sh.
+        let mut command = Command::new("sh");
         command.arg("-c").arg(script);
         command
     }
