@@ -166,7 +166,14 @@ From early boot until switch-root.  The bar follows elapsed time against the
 initrd's duration on the previous boot, up to 30 percent; on a first boot it
 follows a fixed curve that reaches 30 percent at 8 seconds.  On
 @code{SIGTERM} it writes the bar value to @file{/run/fairing/state} for the
-next stage and exits.
+next stage and exits.  Drawing on DRM/KMS with the real root mounted at
+@file{/sysroot}, it first readies the console the kernel shows once the
+display is let go: the foreground console takes the theme's canvas and text
+colours, its cursor is hidden and it is cleared, and the last frame is copied
+into the DRM driver's console framebuffer.  The splash, logo and bar, stays on
+the screen until the stage-2 splash draws, instead of a black second.  A step
+that fails costs a @code{SWITCH_ROOT_CONSOLE} warning, never the stop.  Under
+an agent or CI harness no console is touched.
 @item --stage system
 From switch-root until greetd starts.  The bar starts from the value the
 initrd left and follows systemd's own job-queue progress

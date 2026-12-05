@@ -267,13 +267,7 @@ impl Backend for FbdevBackend {
             )
             .on(BackendKind::Fbdev));
         }
-        for y in 0..self.info.size.height() {
-            let Some(row) = frame.row(y) else { break };
-            let offset = u64::try_from(to_usize(y) * self.info.stride).unwrap_or(u64::MAX);
-            self.device.write_all_at(row, offset).map_err(|e| {
-                RenderError::from_io(format!("write row {y}"), e).on(BackendKind::Fbdev)
-            })?;
-        }
+        write_rows(&self.device, self.info.stride, frame)?;
         self.presented += 1;
         Ok(())
     }
@@ -315,6 +309,74 @@ impl fmt::Debug for FbdevBackend {
             .field("presented", &self.presented)
             .finish_non_exhaustive()
     }
+}
+
+/// Writes every row of `frame` at `stride` bytes apart, from offset 0.
+fn write_rows(device: &File, stride: usize, frame: &Frame) -> Result<(), RenderError> {
+    for y in 0..frame.size().height() {
+        let Some(row) = frame.row(y) else { break };
+        let offset = u64::try_from(to_usize(y) * stride).unwrap_or(u64::MAX);
+        device.write_all_at(row, offset).map_err(|e| {
+            RenderError::from_io(format!("write row {y}"), e).on(BackendKind::Fbdev)
+        })?;
+    }
+    Ok(())
+}
+
+/// Copies `frame` into the text console's framebuffer and leaves it there:
+/// nothing is saved first and nothing is restored after.
+///
+/// When a DRM client lets the display go, the kernel scans out its console's
+/// framebuffer again. The initrd splash calls this just before it does so at
+/// switch-root, so the kernel brings back the splash's last frame rather than
+/// a black console, until the stage-2 splash draws (FRN-SRS-110).
+///
+/// Only the console a DRM driver provides is written (its `name` ends in
+/// `drmfb`, as `simpledrmdrmfb` or `i915drmfb` do): that buffer is the one the
+/// driver puts back on the screen. A firmware framebuffer such as `EFI VGA`
+/// is not the DRM device's console and is left alone.
+///
+/// Implements: FRN-SRS-110
+///
+/// # Errors
+///
+/// Sysfs failures as in [`FbInfo::read`]; [`RenderErrorKind::Unsupported`]
+/// for a framebuffer that is not a DRM driver's console or is not 32 bits deep;
+/// [`RenderErrorKind::InvalidGeometry`] when `frame` is not an `xrgb8888` frame
+/// of the framebuffer's size; the classified open or write error otherwise.
+pub fn leave_frame(sysfs: &Path, device: &Path, frame: &Frame) -> Result<(), RenderError> {
+    let info = FbInfo::read(sysfs)?;
+    if !info.name.ends_with("drmfb") {
+        return Err(RenderError::new(
+            RenderErrorKind::Unsupported,
+            format!("framebuffer `{}` is not a DRM driver's console", info.name),
+        )
+        .on(BackendKind::Fbdev));
+    }
+    if info.bits_per_pixel != 32 {
+        return Err(RenderError::new(
+            RenderErrorKind::Unsupported,
+            format!("{} bits per pixel; only 32 is driven", info.bits_per_pixel),
+        )
+        .on(BackendKind::Fbdev));
+    }
+    if frame.size() != info.size || frame.format() != PixelFormat::Xrgb8888 {
+        return Err(RenderError::new(
+            RenderErrorKind::InvalidGeometry,
+            format!(
+                "frame is {} {} but the console is {} xrgb8888",
+                frame.size(),
+                frame.format(),
+                info.size
+            ),
+        )
+        .on(BackendKind::Fbdev));
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .open(device)
+        .map_err(|e| RenderError::from_io(format!("open `{}`", device.display()), e))?;
+    write_rows(&file, info.stride, frame)
 }
 
 /// Reads up to `len` bytes from offset 0, stopping early at end of file.
@@ -484,6 +546,94 @@ mod tests {
             original,
             "restored on drop"
         );
+    }
+
+    /// A 4x2 `xrgb8888` frame filled with `color`.
+    fn filled(color: Rgb) -> Frame {
+        let size = Size::new(4, 2).unwrap_or_else(|e| panic!("{e}"));
+        let mut frame = Frame::new(size, PixelFormat::Xrgb8888).unwrap_or_else(|e| panic!("{e}"));
+        let paint = frame.paint(color, false);
+        let rect = tiny_skia::Rect::from_xywh(0.0, 0.0, 4.0, 2.0).unwrap_or_else(|| panic!("rect"));
+        frame
+            .pixmap_mut()
+            .fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
+        frame
+    }
+
+    #[test]
+    fn the_frame_is_left_on_a_drm_console() {
+        // Verifies: FRN-SRS-110
+        let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+        let stride = 4 * 4 + 8;
+        fake_sysfs(dir.path(), "4,2", "32", &stride.to_string());
+        std::fs::write(dir.path().join("name"), "i915drmfb\n").unwrap_or_else(|e| panic!("{e}"));
+        let device = dir.path().join("fb0");
+        let original = vec![0x5A_u8; stride * 2];
+        std::fs::write(&device, &original).unwrap_or_else(|e| panic!("{e}"));
+
+        leave_frame(dir.path(), &device, &filled(Rgb::new(0x11, 0x22, 0x33)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let written = std::fs::read(&device).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(&written[..4], &[0x33, 0x22, 0x11, 0xFF], "first pixel");
+        assert_eq!(&written[12..16], &[0x33, 0x22, 0x11, 0xFF], "last of row 0");
+        assert_eq!(
+            &written[stride..stride + 4],
+            &[0x33, 0x22, 0x11, 0xFF],
+            "row 1 at stride"
+        );
+        assert_eq!(
+            &written[16..stride],
+            &original[16..stride],
+            "padding untouched"
+        );
+        assert_eq!(written.len(), original.len(), "nothing appended");
+    }
+
+    #[test]
+    fn only_a_drm_console_of_the_frames_shape_is_written() {
+        // Verifies: FRN-SRS-110
+        let dir = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
+        fake_sysfs(dir.path(), "4,2", "32", "16");
+        let device = dir.path().join("fb0");
+        let original = vec![0x5A_u8; 32];
+        std::fs::write(&device, &original).unwrap_or_else(|e| panic!("{e}"));
+        let frame = filled(Rgb::new(1, 2, 3));
+        let kind = |frame: &Frame| {
+            leave_frame(dir.path(), &device, frame)
+                .err()
+                .map(|e| e.kind())
+        };
+
+        // No name, then a firmware framebuffer: not the DRM device's console.
+        assert_eq!(kind(&frame), Some(RenderErrorKind::Unsupported));
+        std::fs::write(dir.path().join("name"), "EFI VGA\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kind(&frame), Some(RenderErrorKind::Unsupported));
+
+        std::fs::write(dir.path().join("name"), "simpledrmdrmfb\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.path().join("bits_per_pixel"), "16\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kind(&frame), Some(RenderErrorKind::Unsupported));
+        std::fs::write(dir.path().join("bits_per_pixel"), "32\n").unwrap_or_else(|e| panic!("{e}"));
+
+        let rgba =
+            Frame::new(frame.size(), PixelFormat::Rgba8888).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kind(&rgba), Some(RenderErrorKind::InvalidGeometry));
+        let small = Frame::new(
+            Size::new(2, 2).unwrap_or_else(|e| panic!("{e}")),
+            PixelFormat::Xrgb8888,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kind(&small), Some(RenderErrorKind::InvalidGeometry));
+        assert_eq!(
+            std::fs::read(&device).unwrap_or_else(|e| panic!("{e}")),
+            original,
+            "a refused frame writes nothing"
+        );
+
+        // A missing device is an open error, never created.
+        let absent = dir.path().join("absent");
+        assert!(leave_frame(dir.path(), &absent, &frame).is_err());
+        assert!(!absent.exists());
     }
 
     #[test]

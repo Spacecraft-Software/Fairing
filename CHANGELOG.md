@@ -59,6 +59,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Fixed
 
+- No black second at switch-root (FRN-SRS-110, draft): the initrd splash used to let the
+  display go and the kernel showed its black text console until the stage-2 splash drew
+  again (reported on the T490s). Before it stops at switch-root on DRM/KMS, with the real
+  root mounted, the initrd splash now gives the foreground console the theme's canvas and
+  text colours, hides its cursor, clears it and copies its last frame into the DRM
+  driver's console framebuffer, so the kernel brings back the splash itself. A step that
+  fails is a `SWITCH_ROOT_CONSOLE` warning.
+
 - Replace the yanked async-executor release with its compatible patch so the
   dependency-policy check passes without weakening the yanked-crate policy.
 
