@@ -43,7 +43,7 @@ use crate::splash::state::{
     DURATIONS_FILE, Durations, FINISHED_MARKER, HANDOFF_FILE, HANDOFF_MARKER, Handoff,
     read_durations, read_handoff, write_durations, write_handoff,
 };
-use crate::splash::switch_root::{Held, HoldPaths, is_mount_point};
+use crate::splash::switch_root::{HELD_MARKER, Held, HoldPaths, is_mount_point};
 
 /// How long stage 2 waits for D-Bus before driving the bar from the cache
 /// (FRN-SRS-016).
@@ -697,9 +697,10 @@ fn holds_at_switch_root(
 }
 
 /// Readies the console the kernel brings back at switch-root; each step that
-/// fails is a `SWITCH_ROOT_CONSOLE` warning, never a failed stop.
+/// fails is a `SWITCH_ROOT_CONSOLE` warning, never a failed stop. A frame left
+/// on the console is marked with [`HELD_MARKER`].
 ///
-/// Implements: FRN-SRS-110
+/// Implements: FRN-SRS-110, FRN-SRS-112
 fn hold_console(plan: &Plan, env: &Environment<'_>, paths: &HoldPaths, frame: &Frame) {
     let palette = Palette::from_selection(plan.selection);
     let Held { console, frame } = crate::splash::switch_root::hold(
@@ -710,7 +711,15 @@ fn hold_console(plan: &Plan, env: &Environment<'_>, paths: &HoldPaths, frame: &F
     );
     let failures = [
         console.map(|error| format!("cannot ready {}: {error}", paths.console.display())),
-        frame.map(|error| format!("cannot leave the frame on the console: {error}")),
+        match frame {
+            Some(error) => Some(format!("cannot leave the frame on the console: {error}")),
+            // The frame is on the console: an emergency shell started from here
+            // finds the mark and gets its console reset first (FRN-SRS-112).
+            None => std::fs::create_dir_all(&plan.paths.runtime)
+                .and_then(|()| std::fs::write(plan.paths.runtime.join(HELD_MARKER), b""))
+                .err()
+                .map(|error| format!("cannot mark the frame as left on the console: {error}")),
+        },
     ];
     for message in failures.into_iter().flatten() {
         (env.emit)(Diagnostic::new(
@@ -1970,6 +1979,10 @@ mod tests {
             hold_console(&plan, env, &paths, &frame);
         });
         assert_eq!(harness.codes().len(), 3, "only the framebuffer failed");
+        assert!(
+            !plan.paths.runtime.join(HELD_MARKER).exists(),
+            "no frame left, no mark"
+        );
         let palette = Palette::from_selection(plan.selection);
         assert_eq!(
             std::fs::read_to_string(&paths.console).unwrap_or_default(),
@@ -1978,6 +1991,50 @@ mod tests {
                 palette.color(Role::Foreground)
             )
         );
+    }
+
+    #[test]
+    fn a_frame_left_on_the_console_is_marked_for_an_emergency_shell() {
+        // Verifies: FRN-SRS-112
+        let harness = Harness::new();
+        let plan = harness.plan(Stage::Initrd, None);
+        let sysfs = harness.dir.path().join("fb0-sysfs");
+        std::fs::create_dir_all(&sysfs).unwrap_or_else(|e| panic!("{e}"));
+        for (name, value) in [
+            ("virtual_size", "2,1"),
+            ("bits_per_pixel", "32"),
+            ("stride", "8"),
+            ("name", "i915drmfb"),
+        ] {
+            std::fs::write(sysfs.join(name), format!("{value}\n"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let paths = HoldPaths {
+            console: harness.dir.path().join("tty0"),
+            fb_sysfs: sysfs,
+            fb_device: harness.dir.path().join("fb0"),
+            sysroot: harness.dir.path().join("sysroot"),
+        };
+        std::fs::write(&paths.console, b"").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&paths.fb_device, [0x5A_u8; 8]).unwrap_or_else(|e| panic!("{e}"));
+        let frame = Frame::new(
+            Size::new(2, 1).unwrap_or_else(|e| panic!("{e}")),
+            fairing_render::PixelFormat::Xrgb8888,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        harness.with_env(Instant::now(), |env| {
+            hold_console(&plan, env, &paths, &frame);
+        });
+        assert!(harness.codes().is_empty(), "{:?}", harness.codes());
+        assert!(plan.paths.runtime.join(HELD_MARKER).is_file());
+
+        // A runtime directory that cannot be made costs a warning, never the stop.
+        let mut blocked = harness.plan(Stage::Initrd, None);
+        blocked.paths.runtime = paths.console.join("run");
+        harness.with_env(Instant::now(), |env| {
+            hold_console(&blocked, env, &paths, &frame);
+        });
+        assert_eq!(harness.codes(), ["SWITCH_ROOT_CONSOLE"]);
     }
 
     #[test]

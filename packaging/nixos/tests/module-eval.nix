@@ -5,7 +5,7 @@
 # without building or booting anything. A failed check fails evaluation and
 # names itself. `nix flake check` runs it as `checks.<system>.module-eval`.
 #
-# Verifies: FRN-SRS-027, FRN-SRS-030, FRN-SRS-031, FRN-SRS-032, FRN-SRS-035, FRN-SRS-090, FRN-SRS-091, FRN-SRS-093, FRN-SRS-108
+# Verifies: FRN-SRS-027, FRN-SRS-030, FRN-SRS-031, FRN-SRS-032, FRN-SRS-035, FRN-SRS-090, FRN-SRS-091, FRN-SRS-093, FRN-SRS-108, FRN-SRS-112
 {
   pkgs,
   lib ? pkgs.lib,
@@ -45,6 +45,7 @@ let
   initrdUnits = config.boot.initrd.systemd.units;
   systemUnits = config.systemd.units;
   initrdText = initrdUnits."fairing-initrd.service".text;
+  resetText = initrdUnits."fairing-console-reset.service".text;
   systemText = systemUnits."fairing.service".text;
   handoffText = systemUnits."fairing-handoff.service".text;
   finishedText = systemUnits."fairing-finished.service".text;
@@ -156,6 +157,26 @@ let
       !(lib.hasInfix "fairing" greetdText);
     "FRN-SRS-032: fairing.service does not conflict with greetd.service" =
       !(lib.elem "greetd.service" (directive systemText "Conflicts"));
+    "FRN-SRS-112: an initrd emergency or rescue shell starts after the console reset" =
+      lib.all (
+        unit:
+        lib.elem unit initrdUnits."fairing-console-reset.service".wantedBy
+        && lib.elem unit (directive resetText "Before")
+      ) [ "emergency.service" "rescue.service" ]
+      && lib.elem "fairing-initrd.service" (directive resetText "After")
+      && hasLine resetText "Type=oneshot"
+      && hasLine resetText "DefaultDependencies=no";
+    "FRN-SRS-112: the console is reset only after a frame was left on it" =
+      hasLine resetText "ConditionPathExists=/run/fairing/held";
+    "FRN-SRS-112: the reset restores the palette, shows the cursor and clears" =
+      hasLine resetText "TTYPath=/dev/tty0"
+      && hasLine resetText "StandardOutput=tty"
+      && lib.any (lib.hasInfix ''printf "\x1b]R\x1b[0m\x1b[?25h\x1b[H\x1b[2J"'') (
+        lib.splitString "\n" resetText
+      );
+    "FRN-SRS-112: the initrd carries printf for the reset" = lib.any (
+      path: lib.hasSuffix "/bin/printf" (toString (path.source or path))
+    ) config.boot.initrd.systemd.storePaths;
     "FRN-SRS-034: emergency mode stops the initrd splash" =
       lib.elem "emergency.target" (directive initrdText "Conflicts");
     "FRN-SRS-034: rescue and emergency mode stop the stage-2 splash" = lib.all (

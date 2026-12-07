@@ -323,7 +323,41 @@ in
       # The journal overlay's reader (FRN-SRS-060).
       "${config.boot.initrd.systemd.package}/bin/journalctl"
     ]
-    ++ lib.optional cfg.agent.enable "${pkgs.coreutils}/bin/rm";
+    ++ lib.optional cfg.agent.enable "${pkgs.coreutils}/bin/rm"
+    # The console reset before an emergency shell (FRN-SRS-112).
+    ++ [ "${pkgs.coreutils}/bin/printf" ];
+
+    # The initrd splash cannot tell a stop for switch-root from a stop for
+    # emergency mode, and leaves its frame on the console for either once the
+    # root is mounted (FRN-SRS-110). When it did, it left the `held` mark: an
+    # emergency or rescue shell then starts only after this resets the
+    # foreground console's palette, shows its cursor and clears it. Without the
+    # mark the console is left alone, messages and all. Ordered after the
+    # splash, so its stop, and the frame, come first; systemd unescapes the
+    # `\x1b`s itself, and printf gets no `%`.
+    # Implements: FRN-SRS-112
+    boot.initrd.systemd.services.fairing-console-reset = {
+      description = "Fairing gives the console back to the emergency shell";
+      unitConfig = {
+        DefaultDependencies = "no";
+        ConditionPathExists = "/run/fairing/held";
+      };
+      wantedBy = [
+        "emergency.service"
+        "rescue.service"
+      ];
+      after = [ "fairing-initrd.service" ];
+      before = [
+        "emergency.service"
+        "rescue.service"
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        StandardOutput = "tty";
+        TTYPath = "/dev/tty0";
+        ExecStart = ''${pkgs.coreutils}/bin/printf "\x1b]R\x1b[0m\x1b[?25h\x1b[H\x1b[2J"'';
+      };
+    };
 
     boot.initrd.systemd.services.fairing-initrd = {
       description = "Fairing boot splash (initrd)";

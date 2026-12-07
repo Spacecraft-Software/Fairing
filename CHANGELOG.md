@@ -74,6 +74,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Fixed
 
+- An initrd emergency or rescue shell never starts over the held splash (FRN-SRS-112,
+  draft). Without a bus the initrd splash cannot tell the stop for switch-root from the
+  stop for emergency mode, so emergency mode entered after the root was mounted started
+  its shell over the frame left by FRN-SRS-110, with the cursor hidden. A frame left on
+  the console is now marked with `/run/fairing/held`, and the module's initrd
+  `fairing-console-reset.service` resets the console's palette, shows its cursor and
+  clears it before the shell starts, only when the mark exists.
+
 - No black second at switch-root (FRN-SRS-110): the initrd splash used to let the
   display go and the kernel showed its black text console until the stage-2 splash drew
   again (reported on the T490s). Before it stops at switch-root on DRM/KMS, with the real
