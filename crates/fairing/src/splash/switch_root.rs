@@ -25,7 +25,9 @@
 //! splash takes the display as it always has. This happens only when the
 //! output is DRM and the real root is mounted at `/sysroot`; an initrd splash
 //! stopped for emergency mode before then leaves a plain console, so the
-//! emergency shell is never drawn over a picture.
+//! emergency shell is never drawn over a picture. One that starts later, with
+//! the root mounted, finds [`HELD_MARKER`] in the runtime directory, and the
+//! NixOS module resets the console before the shell starts.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,6 +41,11 @@ use crate::splash::greeter;
 pub const FOREGROUND_CONSOLE: &str = "/dev/tty0";
 /// Where the initrd mounts the real root.
 pub const SYSROOT: &str = "/sysroot";
+/// File name, under the runtime directory, of the mark that the frame was left
+/// on the console. An initrd emergency or rescue shell started after it finds
+/// the console showing the splash; the NixOS module resets the console first
+/// when the mark exists (FRN-SRS-112).
+pub const HELD_MARKER: &str = "held";
 
 /// What the initrd splash readies at switch-root.
 #[derive(Debug, Clone, PartialEq, Eq)]

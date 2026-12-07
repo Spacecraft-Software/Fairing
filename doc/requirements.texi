@@ -827,6 +827,26 @@ baselined
 M4
 @end table
 
+@anchor{FRN-SRS-112}
+@subheading FRN-SRS-112 --- An emergency shell never starts over the held splash
+@cindex FRN-SRS-112
+@table @asis
+@item Requirement
+When the initrd splash leaves its frame on the console at switch-root (FRN-SRS-110), Fairing shall mark it in its runtime directory, and the NixOS module shall, when that mark exists, reset the foreground console's palette, show its cursor and clear it before an initrd emergency or rescue shell starts.
+@item Rationale
+Without a bus the initrd splash cannot tell the stop for switch-root from the stop for emergency mode. Emergency mode entered after the root is mounted would otherwise start its shell over the splash, with the cursor hidden (review of PR 19). Without the mark the console is left alone, so the messages that led to emergency mode stay on screen.
+@item Source
+@ref{FRN-NEED-001}, FRN-SRS-110.
+@item Priority
+expected
+@item Verification
+test
+@item Status
+draft
+@item Milestone
+M6
+@end table
+
 @node Theme Requirements
 @section Theme
 

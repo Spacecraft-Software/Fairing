@@ -158,7 +158,11 @@ will not be green there.
   DRM driver's console framebuffer (`fairing_render::leave_frame`: `/dev/fb0` whose
   name ends in `drmfb`, never restored), so the kernel brings back the splash, not a
   black console (FRN-SRS-110); nothing runs across switch-root, and a splash stopped
-  before the root is mounted leaves the emergency shell a plain console.
+  before the root is mounted leaves the emergency shell a plain console. A frame
+  left there is marked with `/run/fairing/held`; with the mark, the module's initrd
+  `fairing-console-reset.service` (after `fairing-initrd.service`, before
+  `emergency.service`/`rescue.service`) resets the console's palette, shows its
+  cursor and clears it, since the splash cannot tell the two stops apart (FRN-SRS-112).
   `fairing.service` only starts while `/run/fairing` exists (the initrd unit leaves it,
   the stage-2 unit removes it), so `nixos-rebuild switch` never restarts the splash.
 - The password agent (`fairing_askpass::agent::Agent`) is one more non-blocking input of
