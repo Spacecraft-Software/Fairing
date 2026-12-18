@@ -86,7 +86,7 @@ fn manifest(context: &Context) -> Manifest {
         unavailable_formats: &["yaml", "csv", "explore"],
         mcp_available: false,
         schema_command: "fairing schema",
-        context_files: &["AGENTS.md", "CLAUDE.md", "SKILL.md", "CONTRIBUTING.md"],
+        context_files: &["AGENTS.md", "SKILL.md", "CONTRIBUTING.md"],
         profile: Profile {
             mode: context.mode.name(),
             color: context.color,
