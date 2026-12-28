@@ -28,20 +28,26 @@
 //! (P-045). Only signals from the connection that owns
 //! `org.freedesktop.systemd1` are taken.
 //!
+//! zbus 6 has no blocking API: each thread runs its calls in
+//! [`zbus::block_on`], which drives the connection while the call lasts, and
+//! zbus's helper thread keeps the connection read in between.
+//!
 //! The threads live until the process exits; the splash exits by returning
 //! from `main`, which ends them.
 
-use std::sync::Arc;
+use std::num::NonZeroUsize;
+use std::pin::Pin;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::task::{Context, Poll, Wake, Waker};
-use std::time::{Duration, Instant};
+use std::task::Poll;
+use std::time::Duration;
 
-use zbus::blocking::{Connection, MessageIterator};
+use futures_core::Stream;
 use zbus::message::Type;
 use zbus::proxy;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
-use zbus::{MatchRule, Message};
+use zbus::{
+    Connection, MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant,
+};
 
 use crate::splash::events::{Event, Snapshot};
 
@@ -85,9 +91,7 @@ type Job = (
 #[proxy(
     interface = "org.freedesktop.systemd1.Manager",
     default_service = "org.freedesktop.systemd1",
-    default_path = "/org/freedesktop/systemd1",
-    gen_async = false,
-    blocking_name = "ManagerProxy"
+    default_path = "/org/freedesktop/systemd1"
 )]
 trait Manager {
     /// Job-queue progress, 0.0 to 1.0.
@@ -120,7 +124,10 @@ const MANAGER_SERVICE: &str = "org.freedesktop.systemd1";
 
 /// Signals queued for the watcher before older ones are dropped. A boot
 /// emits a few hundred job signals in all; the watcher reads each as it comes.
-const SIGNAL_QUEUE: usize = 256;
+const SIGNAL_QUEUE: NonZeroUsize = match NonZeroUsize::new(256) {
+    Some(queue) => queue,
+    None => NonZeroUsize::MIN,
+};
 
 /// `JobRemoved` results that leave the job's unit failed.
 const FAILED_RESULTS: [&str; 2] = ["failed", "timeout"];
@@ -130,9 +137,7 @@ const MAINTENANCE_TARGETS: [&str; 2] = ["rescue.target", "emergency.target"];
 
 #[proxy(
     interface = "org.freedesktop.systemd1.Unit",
-    default_service = "org.freedesktop.systemd1",
-    gen_async = false,
-    blocking_name = "UnitProxy"
+    default_service = "org.freedesktop.systemd1"
 )]
 trait Unit {
     /// The unit's description, as `systemctl status` shows it.
@@ -149,8 +154,10 @@ pub const SYSTEM_BUS: &str = "unix:path=/run/dbus/system_bus_socket";
 
 /// systemd's private manager socket, which the client refuses.
 ///
-/// zbus 5.19 panics on the replies PID 1 sends over it, and the release
-/// profile turns any panic into an abort of the whole splash.
+/// zbus 5.19 panicked on the replies PID 1 sends over it, and the release
+/// profile turns any panic into an abort of the whole splash. The refusal
+/// stays with zbus 6: the system bus is the one transport the splash is
+/// tested against on Bravais.
 const PRIVATE_SOCKET: &str = "/run/systemd/private";
 
 /// Checks a `--bus` value: `system`, `none`, or `unix:path=<absolute path>` of
@@ -226,66 +233,64 @@ fn run(bus: &str, tx: &Sender<Event>) {
 
 fn connect(bus: &str) -> zbus::Result<Connection> {
     let builder = if bus == "system" {
-        zbus::connection::Builder::address(SYSTEM_BUS)?
+        zbus::connection::Builder::address(SYSTEM_BUS)
     } else {
-        zbus::connection::Builder::address(bus)?.p2p()
+        zbus::connection::Builder::address(bus).p2p()
     };
     let pending = builder.method_timeout(METHOD_TIMEOUT).build();
-    block_on_until(pending, Instant::now() + CONNECT_TIMEOUT).map_or_else(
-        || {
-            Err(zbus::Error::Failure(format!(
-                "no answer from the bus within {} s",
-                CONNECT_TIMEOUT.as_secs()
-            )))
-        },
-        |built| built.map(Connection::from),
-    )
+    bounded(CONNECT_TIMEOUT, pending).unwrap_or_else(|| {
+        Err(zbus::Error::Failure(format!(
+            "no answer from the bus within {} s",
+            CONNECT_TIMEOUT.as_secs()
+        )))
+    })
 }
 
-/// Runs `future` on this thread until it completes or `deadline` passes.
+/// Runs `future` on this thread, in [`zbus::block_on`], until it completes or
+/// `limit` passes.
 ///
-/// zbus's I/O is driven by async-io's own reactor thread, which wakes this one
-/// through the waker; a future still pending at the deadline is dropped, which
-/// closes its socket, so nothing is left behind.
-fn block_on_until<F: Future>(future: F, deadline: Instant) -> Option<F::Output> {
-    struct Unpark(std::thread::Thread);
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-        fn wake_by_ref(self: &Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
-            return Some(output);
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return None;
-        }
-        std::thread::park_timeout(deadline - now);
-    }
+/// A future still pending at the limit is dropped, which closes the socket of
+/// a connection it was building, so nothing is left behind.
+fn bounded<F: Future>(limit: Duration, future: F) -> Option<F::Output> {
+    zbus::block_on(async move {
+        let runtime = zruntime::SharedRuntime::current().ok()?;
+        runtime.timeout(limit, future).await.ok()
+    })
 }
 
 /// Polls until a call fails (returns `true`: reconnect) or the loop is gone
 /// (returns `false`).
 fn poll(connection: &Connection, tx: &Sender<Event>) -> bool {
-    let manager = match ManagerProxy::builder(connection)
-        .cache_properties(CacheProperties::No)
-        .build()
-    {
-        Ok(manager) => manager,
-        Err(error) => return tx.send(Event::Lost(error.to_string())).is_ok(),
+    let manager = bounded(
+        CONNECT_TIMEOUT,
+        ManagerProxy::builder(connection)
+            .cache_properties(CacheProperties::No)
+            .build(),
+    );
+    let manager = match manager {
+        Some(Ok(manager)) => manager,
+        Some(Err(error)) => return tx.send(Event::Lost(error.to_string())).is_ok(),
+        None => {
+            return tx
+                .send(Event::Lost("no answer from the bus".to_owned()))
+                .is_ok();
+        }
     };
     watch_signals(connection, &manager, tx);
     let mut jobs = JobOrder::default();
     let alive = loop {
-        let event = match snapshot(connection, &manager, &mut jobs) {
+        // Every call is bounded by METHOD_TIMEOUT already; the outer bound
+        // only keeps a snapshot of several calls to one budget.
+        let reading = bounded(
+            METHOD_TIMEOUT * 6,
+            snapshot(connection, &manager, &mut jobs),
+        )
+        .unwrap_or_else(|| {
+            Err(zbus::Error::Failure(
+                "no answer from the manager".to_owned(),
+            ))
+        });
+        let event = match reading {
             Ok(snapshot) => Event::Snapshot(snapshot),
             Err(error) => break tx.send(Event::Lost(error.to_string())).is_ok(),
         };
@@ -294,10 +299,9 @@ fn poll(connection: &Connection, tx: &Sender<Event>) -> bool {
         }
         std::thread::sleep(POLL_INTERVAL);
     };
-    // The signal thread holds a clone of the connection: closing the socket
-    // ends its iterator, so a reconnect never leaves a second watcher behind.
-    let closing = connection.inner().clone();
-    let _closed = block_on_until(closing.close(), Instant::now() + CONNECT_TIMEOUT);
+    // The signal thread holds a clone of the connection and stops once it is
+    // closed, so a reconnect never leaves a second watcher behind.
+    let _closed = bounded(CONNECT_TIMEOUT, connection.clone().close());
     alive
 }
 
@@ -314,7 +318,11 @@ fn watch_signals(connection: &Connection, manager: &ManagerProxy<'_>, tx: &Sende
     };
     // The match is registered before the subscription, so no signal sent in
     // between is missed.
-    let Ok(messages) = MessageIterator::for_match_rule(rule, connection, Some(SIGNAL_QUEUE)) else {
+    let subscribed = bounded(
+        CONNECT_TIMEOUT,
+        MessageStream::for_match_rule(rule, connection, Some(SIGNAL_QUEUE)),
+    );
+    let Some(Ok(messages)) = subscribed else {
         return;
     };
     // On the bus, the daemon filters broadcasts by the well-known name, but a
@@ -323,40 +331,69 @@ fn watch_signals(connection: &Connection, manager: &ManagerProxy<'_>, tx: &Sende
     // name is what each signal is checked against. A bus that cannot name
     // the owner leaves the polls.
     let owner = if connection.is_bus() {
-        let owner = zbus::blocking::fdo::DBusProxy::new(connection).and_then(|bus| {
-            bus.get_name_owner(zbus::names::BusName::try_from(MANAGER_SERVICE)?)
-                .map_err(zbus::Error::from)
+        let owner = bounded(METHOD_TIMEOUT * 2, async {
+            let bus = zbus::fdo::DBusProxy::new(connection).await?;
+            let name = zbus::names::BusName::try_from(MANAGER_SERVICE)?;
+            bus.get_name_owner(name).await.map_err(zbus::Error::from)
         });
         match owner {
-            Ok(owner) => Some(owner),
-            Err(_e) => return,
+            Some(Ok(owner)) => Some(owner),
+            Some(Err(_)) | None => return,
         }
     } else {
         None
     };
-    if manager.subscribe().is_err() {
+    if !matches!(
+        bounded(METHOD_TIMEOUT * 2, manager.subscribe()),
+        Some(Ok(()))
+    ) {
         return;
     }
     let tx = tx.clone();
+    let connection = connection.clone();
     // A failure to spawn leaves the polls, as for a refused subscription.
     let _ = std::thread::Builder::new()
         .name("fairing-dbus-signals".to_owned())
         .spawn(move || {
-            for message in messages {
-                let Ok(message) = message else { return };
-                let header = message.header();
-                if let Some(owner) = &owner
-                    && header.sender().map(zbus::names::UniqueName::as_str) != Some(owner.as_str())
-                {
-                    continue;
-                }
-                if let Some(event) = signal_event(&message)
-                    && tx.send(event).is_err()
-                {
-                    return;
-                }
-            }
+            zbus::block_on(forward_signals(
+                &connection,
+                messages,
+                owner.as_deref().map(zbus::names::UniqueName::as_str),
+                &tx,
+            ));
         });
+}
+
+/// Sends the event of each manager signal from `owner` (any sender on a
+/// peer-to-peer connection) until the connection closes or the loop is gone.
+async fn forward_signals(
+    connection: &Connection,
+    mut messages: MessageStream,
+    owner: Option<&str>,
+    tx: &Sender<Event>,
+) {
+    let mut closed = std::pin::pin!(connection.closed());
+    loop {
+        let next = std::future::poll_fn(|cx| {
+            if closed.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(None);
+            }
+            Pin::new(&mut messages).poll_next(cx)
+        })
+        .await;
+        let Some(Ok(message)) = next else { return };
+        let header = message.header();
+        if let Some(owner) = owner
+            && header.sender().map(zbus::names::UniqueName::as_str) != Some(owner)
+        {
+            continue;
+        }
+        if let Some(event) = signal_event(&message)
+            && tx.send(event).is_err()
+        {
+            return;
+        }
+    }
 }
 
 /// Every signal of the manager object. On the system bus the daemon is asked
@@ -364,13 +401,13 @@ fn watch_signals(connection: &Connection, manager: &ManagerProxy<'_>, tx: &Sende
 fn signal_rule(bus: bool) -> zbus::Result<MatchRule<'static>> {
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
-        .path(MANAGER_PATH)?;
+        .path(MANAGER_PATH);
     let rule = if bus {
-        rule.sender(MANAGER_SERVICE)?
+        rule.sender(MANAGER_SERVICE)
     } else {
         rule
     };
-    Ok(rule.build())
+    rule.build()
 }
 
 /// What one manager signal means to the splash, if anything.
@@ -396,7 +433,7 @@ fn signal_event(message: &Message) -> Option<Event> {
         ("org.freedesktop.DBus.Properties", "PropertiesChanged") => {
             let (changed_interface, changed, _invalidated): (
                 String,
-                std::collections::HashMap<String, OwnedValue>,
+                std::collections::HashMap<String, OwnedVariant>,
                 Vec<String>,
             ) = message.body().deserialize().ok()?;
             if changed_interface != MANAGER_INTERFACE {
@@ -442,23 +479,27 @@ impl JobOrder {
 }
 
 /// One reading of the manager, with the newest job's unit description.
-fn snapshot(
+async fn snapshot(
     connection: &Connection,
     manager: &ManagerProxy<'_>,
     order: &mut JobOrder,
 ) -> zbus::Result<Snapshot> {
-    let progress = manager.progress()?;
-    let failed_units = manager.n_failed_units()?;
-    let system_state = manager.system_state()?;
-    let jobs = manager.list_jobs()?;
+    let progress = manager.progress().await?;
+    let failed_units = manager.n_failed_units().await?;
+    let system_state = manager.system_state().await?;
+    let jobs = manager.list_jobs().await?;
     let job = match order.newest(&jobs) {
         Some(job) => {
             let unit = UnitProxy::builder(connection)
-                .path(job.5.clone())?
+                .path(job.5.clone())
                 .cache_properties(CacheProperties::No)
-                .build()?;
+                .build()
+                .await?;
             // A unit can vanish between ListJobs and the read; that is no reading of the job, not a lost bus.
-            unit.description().ok().filter(|d| !d.trim().is_empty())
+            unit.description()
+                .await
+                .ok()
+                .filter(|d| !d.trim().is_empty())
         }
         None => None,
     };
@@ -473,15 +514,16 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
+    use std::time::Instant;
 
     use std::borrow::Cow;
     use std::collections::HashMap;
 
-    use zbus::blocking::connection;
+    use zbus::Variant;
+    use zbus::connection;
     use zbus::fdo::Properties;
     use zbus::names::InterfaceName;
     use zbus::object_server::SignalEmitter;
-    use zbus::zvariant::Value;
     use zbus::{Guid, interface};
 
     use super::*;
@@ -547,7 +589,7 @@ mod tests {
             Self::job_new(&emitter, 43, job.clone(), "multi-user.target").await?;
             Self::job_new(&emitter, 44, job, "emergency.target").await?;
             let mut changed = HashMap::new();
-            changed.insert("NFailedUnits", Value::U32(3));
+            changed.insert("NFailedUnits", Variant::U32(3));
             Properties::properties_changed(
                 &emitter,
                 InterfaceName::from_static_str_unchecked(MANAGER_INTERFACE),
@@ -595,11 +637,13 @@ mod tests {
             let Ok((stream, _)) = listener.accept() else {
                 return;
             };
-            let served = connection::Builder::async_io_unix_stream(stream)
-                .p2p()
-                .server(Guid::generate())
-                .and_then(|b| {
-                    b.serve_at(
+            // The fake runs inside block_on for as long as it serves, so its
+            // own thread answers every call.
+            zbus::block_on(async move {
+                let served = connection::Builder::unix_stream(stream)
+                    .p2p()
+                    .server(Guid::generate())
+                    .serve_at(
                         MANAGER_PATH,
                         FakeManager {
                             progress: 0.42,
@@ -608,15 +652,18 @@ mod tests {
                             signals,
                         },
                     )
-                })
-                .and_then(|b| {
-                    b.serve_at(UDEV_PATH, FakeUnit("Rule-based Manager for Device Events"))
-                })
-                .and_then(|b| b.serve_at(NETWORK_PATH, FakeUnit("Network")))
-                .and_then(connection::Builder::build);
-            if let Ok(_connection) = served {
-                std::thread::sleep(Duration::from_secs(30));
-            }
+                    .serve_at(UDEV_PATH, FakeUnit("Rule-based Manager for Device Events"))
+                    .serve_at(NETWORK_PATH, FakeUnit("Network"))
+                    .build()
+                    .await;
+                if let Ok(connection) = served
+                    && let Ok(runtime) = zruntime::SharedRuntime::current()
+                {
+                    let _ = runtime
+                        .timeout(Duration::from_secs(30), connection.closed())
+                        .await;
+                }
+            });
         });
         format!("unix:path={}", path.display())
     }
@@ -796,44 +843,6 @@ mod tests {
         assert_eq!(order.newest(&both).map(|j| j.0), Some(7));
         let both = [job(9, "running"), job(5, "running")];
         assert_eq!(order.newest(&both).map(|j| j.0), Some(9));
-    }
-
-    #[test]
-    fn a_waker_woken_by_reference_ends_the_wait() {
-        /// Pending until a thread wakes it, by reference, 20 ms after the first poll.
-        struct Later(
-            Option<Arc<std::sync::atomic::AtomicBool>>,
-            Arc<std::sync::atomic::AtomicBool>,
-        );
-        impl Future for Later {
-            type Output = ();
-            fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-                if self.1.load(std::sync::atomic::Ordering::SeqCst) {
-                    return Poll::Ready(());
-                }
-                if let Some(done) = self.0.take() {
-                    let waker = cx.waker().clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(20));
-                        done.store(true, std::sync::atomic::Ordering::SeqCst);
-                        waker.wake_by_ref();
-                    });
-                }
-                Poll::Pending
-            }
-        }
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let started = Instant::now();
-        let output = block_on_until(
-            Later(Some(Arc::clone(&done)), done),
-            started + Duration::from_secs(10),
-        );
-        assert_eq!(output, Some(()));
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "woken, not timed out: {:?}",
-            started.elapsed()
-        );
     }
 
     #[test]
