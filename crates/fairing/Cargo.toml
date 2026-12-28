@@ -27,7 +27,7 @@ theme-tool = ["fairing-theme/compile", "rustix/process"]
 # The systemd D-Bus client of the stage-2 splash (FRN-SRS-012, FRN-SRS-034,
 # FRN-SRS-050). The initrd has no bus, so its copy is built without it;
 # without it `--stage system` drives the bar from the cached duration.
-dbus = ["dep:zbus"]
+dbus = ["dep:zbus", "dep:zruntime", "dep:futures-core"]
 
 [dependencies]
 fairing-askpass = { version = "0.1.0", path = "../fairing-askpass" }
@@ -43,6 +43,8 @@ jiff = { workspace = true }
 rustix = { workspace = true, features = ["fs", "time"] }
 signal-hook = { workspace = true }
 zbus = { workspace = true, optional = true }
+zruntime = { workspace = true, optional = true }
+futures-core = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Test-only: MemoryBackend::fail_next for the splash's lost-output and late-flip paths.
@@ -54,3 +56,6 @@ tempfile = { workspace = true }
 regex = { workspace = true }
 # Test-only: sends SIGTERM in-process, so the 100 ms measurement holds no fork.
 rustix = { workspace = true, features = ["process"] }
+# Test-only: `#[interface]` for the fake systemd manager the D-Bus tests serve;
+# the shipped splash is a client and carries no object server.
+zbus = { workspace = true, features = ["service"] }

@@ -201,8 +201,8 @@ will not be green there.
   decision, 2026-10-14, T-067). Never widen this, and never hand a refused question to
   the console agent: it reads the file with the last value winning.
 - zbus connects to `/run/dbus/system_bus_socket` by name, never through
-  `DBUS_SYSTEM_BUS_ADDRESS`, and refuses systemd's private socket: zbus 5.19 panics on
-  PID 1's replies there and release builds abort on panic.
+  `DBUS_SYSTEM_BUS_ADDRESS`, and refuses systemd's private socket: zbus 5.19 panicked on
+  PID 1's replies there, release builds abort on panic, and zbus 6 is not tested there.
 - Accessible mode is one toggle, `Context::accessible`: `--accessible`/`--no-accessible`,
   then `SPACECRAFT_A11Y=1/0` (both resolved in `mode.rs`), then the kernel's
   `fairing.accessible=1/0`, applied with `Accessible::with_kernel` in `splash/mod.rs`

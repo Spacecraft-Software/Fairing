@@ -59,11 +59,16 @@ postcard = { version = "1.1", default-features = false }
 # and the Nickel evaluator without its REPL, doc, markdown and formatter features.
 png = "0.18"
 nickel-lang-core = { version = "0.19", default-features = false }
-# systemd's Manager.Progress for the splash (M2): the blocking API over zbus's
-# own async-io executor (no tokio); `p2p` for the peer-to-peer fake manager the
-# tests serve, which costs only `getrandom`. systemd's private socket is refused:
-# zbus 5.19 panics on PID 1's replies there.
-zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api", "p2p"] }
+# systemd's Manager.Progress for the splash (M2): zbus 6 has no blocking API,
+# so the client's threads run their calls in `zbus::block_on` on zbus's own
+# zruntime (`default-rt`, no tokio); `p2p` for the peer-to-peer fake manager the
+# tests serve. zruntime gives those calls their time limits, and futures-core
+# the `Stream` trait of the signal stream; both are zbus's own dependencies at
+# the versions it pins. systemd's private socket is refused: zbus 5.19 panicked
+# on PID 1's replies there.
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "p2p"] }
+zruntime = { version = "0.2.5", default-features = false, features = ["helper"] }
+futures-core = { version = "0.3.34", default-features = false }
 # SIGTERM for the splash (M2): `flag::register` is a safe call; no iterator thread.
 signal-hook = { version = "0.4", default-features = false }
 assert_cmd = "2.2"

@@ -74,6 +74,14 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html) · Dates:
 
 ### Fixed
 
+- The splash's D-Bus client moves to zbus 6.9.0, which fixes RUSTSEC-2026-0724: under
+  zbus 5.19 a message with a header field of unknown code made the connection stop
+  reading. zbus 6 has no blocking API, so the client's two threads now run their calls
+  in `zbus::block_on`, with the same connect, call and snapshot time limits. The
+  lockfile loses 30 packages (the smol-rs executor stack, `tracing`, `enumflags2`, the
+  separate `zvariant` and `zbus_names`) and gains `zruntime`, `zocket` and `zbus_utils`.
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649, -0650 and -0659; `serde` 1.0.230
+  replaces the yanked 1.0.229.
 - An initrd emergency or rescue shell never starts over the held splash (FRN-SRS-112,
   draft). Without a bus the initrd splash cannot tell the stop for switch-root from the
   stop for emergency mode, so emergency mode entered after the root was mounted started
